@@ -1424,6 +1424,24 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('firewall add progress did not close after status refresh')
       globalThis.__fwConfirmResult=false
 
+      const fwAccount=document.querySelector('#fw-rows [data-fw-account="1"]')?.closest('.fw-account-cell')
+      if(fwAccount?.querySelector('small')?.textContent!=='Xray · VLESS')
+        throw new Error('firewall linked account should render the Xray prefix only once')
+      const sourceChips=[...document.querySelectorAll('#fw-rows .fw-source')]
+      if(sourceChips.length===0||!sourceChips.every(c=>['外部','X-port'].includes(c.textContent)&&c.title.includes('firewalld')))
+        throw new Error('firewall source chips should keep verbose backend details only in the title')
+      for(const badge of document.querySelectorAll('#fw-rows .fw-source, #fw-rows .fw-policy')){
+        const range=document.createRange()
+        range.selectNodeContents(badge)
+        if(badge.scrollWidth>badge.clientWidth+1||
+           badge.getBoundingClientRect().right>badge.closest('td').getBoundingClientRect().right+1||
+           range.getClientRects().length!==1)
+          throw new Error('firewall badge must fit on one line: '+badge.textContent)
+      }
+      const sampleTime=Date.UTC(2026,10,24,13,30)
+      if(formatBootTime(0)!=='—'||formatBootTime(sampleTime)!==formatPanelTime(sampleTime)||
+         formatXrayVersion('26.10.31')!=='v26.10.31'||formatXrayVersion('v26.10.31')!=='v26.10.31')
+        throw new Error('Xray display versions and overview time must share the panel format')
       const oldTheme=document.documentElement.dataset.theme
       document.documentElement.dataset.theme='light'
       const chip=document.querySelector('#fw-rows .fw-source')
@@ -1677,9 +1695,16 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockGeodataCurrent!=='test-next')
         throw new Error('GeoData update did not confirm persisted version')
       const configEditor=await waitFor('#xray-global-config')
-      const configHelp=document.getElementById(configEditor.getAttribute('aria-describedby'))
-      if(getComputedStyle(configEditor).resize!=='none'||!configHelp||!['全局分流','出站','「账号」页','会被移除','重启 Xray'].every(x=>configHelp.textContent.includes(x)))
-        throw new Error('the Xray editor must explain its scope, save behavior and restart')
+      const configScope=document.getElementById('xray-global-help')
+      const applyNote=document.getElementById('xray-global-apply-note')
+      const descriptions=configEditor.getAttribute('aria-describedby').split(/\s+/)
+      if(getComputedStyle(configEditor).resize!=='none'||
+         ![configScope,applyNote].every(node=>node&&descriptions.includes(node.id))||
+         !['routing','dns','outbounds','policy','「账号」页'].every(x=>configScope.textContent.includes(x))||
+         !['会被移除','重启 Xray'].every(x=>applyNote.textContent.includes(x))||
+         applyNote.closest('.global-config-actions')!==document.querySelector('#save-xray-global').closest('.global-config-actions')||
+         !(configEditor.compareDocumentPosition(applyNote)&Node.DOCUMENT_POSITION_FOLLOWING))
+        throw new Error('the Xray editor must separate its scope from the apply behavior near the footer')
       await loadGlobalXrayConfigV11(false)
       const altered={routing:{rules:[]},dns:{},outbounds:[],policy:{}}
       configEditor.value=JSON.stringify(altered)
@@ -1696,7 +1721,7 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('formatting invalid JSON must preserve the draft and explain the error')
       if(!document.querySelector('.xray-runtime #restart-xray') ||
          document.querySelector('#page-system .system-maintenance') ||
-         !document.querySelector('#settings-form .system-listen-note') ||
+         !document.querySelector('#settings-form .form-actions .system-listen-note + button[aria-describedby="system-listen-note"]') ||
          document.querySelectorAll('.services .service-icon svg').length!==2 ||
          !document.querySelector('.health-panel .health-icon svg'))
         throw new Error('expected overview icons, Xray runtime controls and focused system settings')

@@ -70,7 +70,7 @@
   function accountCell(r) {
     const title=r.accountName ? html(r.accountName) : html(label(r))
     const subtitle=r.accountAmbiguous ? '多个账号匹配 · 请检查传输与端口'
-      : r.accountName ? ('Xray · '+html(r.purpose||'账号')+(r.accountEnabled?'':' · 账号已停用'))
+      : r.accountName ? (html('Xray · '+(label(r).replace(/^(?:Xray\s*·\s*)+/i,'').trim()||'账号'))+(r.accountEnabled?'':' · 账号已停用'))
       : (r.xray?'Xray · '+html(r.protocol.toUpperCase()):html(r.access||'系统端口'))
     const linked = r.accountName && Number.isInteger(r.accountId) && r.accountId>0
     return '<div class="fw-account-cell">'+(linked?'<button type="button" class="fw-account-link" data-fw-act="account" data-fw-account="'+r.accountId+'" title="前往 Xray 账号管理">'+title+'</button>':'<strong>'+title+'</strong>')+'<small>'+subtitle+'</small></div>'
@@ -81,7 +81,7 @@
     return '<button type="button" class="fw-switch '+(active?'on':'')+'" role="switch" aria-checked="'+active+'" aria-label="'+html(portText(r)+'/'+r.protocol)+' 规则生效" data-fw-act="toggle" data-fw-id="'+html(r.id)+'" aria-disabled="'+locked+'" '+(locked?'disabled title="外部、管理端口、范围或冲突规则受保护"':'title="切换此规则的生效状态（120 秒安全恢复）"')+'><span></span></button>'+(locked?'<small class="fw-switch-caption">'+(r.rangeStart?'范围只读':'保护中')+'</small>':'')
   }
   function source(r) { return (r.managed ? 'X-port · ' : '外部 · ') + (r.backend === 'firewalld' ? 'firewalld · '+r.zone : r.backend) }
-  function shortSource(r) { return (r.managed ? 'X-port · ' : '外部 · ') + r.backend }
+  function shortSource(r) { return r.managed ? 'X-port' : '外部' }
   function shown() {
     return rules().filter(r => {
       if (state.filter === 'xray' && !r.xray) return false

@@ -145,9 +145,9 @@ function injectGlobalXrayEditorV11(){
  panel.className='panel global-xray-panel'
  panel.id='xray-global-config-panel'
  panel.innerHTML=`<div class="panel-head"><div><span class="kicker">ADVANCED CONFIG</span><h2>全局 Xray 高级配置</h2></div><div class="button-row compact xray-editor-tools"><span id="xray-global-state" class="status"><i></i>未读取</span><button id="format-xray-global" class="btn ghost" type="button">格式化</button></div></div>
-  <p class="muted tiny" id="xray-global-help">这里只改全局分流（routing）、DNS、出站（outbounds）和策略（policy）。账号入站和监听端口请到「账号」页修改。<br>请在已有 JSON 上修改，未保留的可编辑区段会被移除。校验通过后会重启 Xray。</p>
-  <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" aria-describedby="xray-global-help" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
-  <div class="button-row global-config-actions"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button">验证并应用</button></div>`
+  <p class="muted tiny" id="xray-global-help">仅编辑 routing / dns / outbounds / policy，入站和端口在「账号」页管理。</p>
+  <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" aria-describedby="xray-global-help xray-global-apply-note" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
+  <div class="global-config-actions"><p class="muted tiny" id="xray-global-apply-note">未保留的区段会被移除；校验通过后重启 Xray。</p><div class="global-config-buttons"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button" aria-describedby="xray-global-apply-note">验证并应用</button></div></div>`
  log.parentNode.insertBefore(panel,log)
  panel.querySelector('#format-xray-global').onclick=()=>{
   const editor=panel.querySelector('#xray-global-config')

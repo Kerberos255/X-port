@@ -133,13 +133,16 @@ html[data-theme="light"] .xhttp-default-hint::placeholder{color:#7b8da3}
 .fallback-actions{display:flex;justify-content:flex-start;margin-top:10px}
 .global-xray-panel{margin-top:14px}
 .global-config-editor{width:100%;min-height:320px;margin-top:12px;resize:none;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;tab-size:2}
-.global-config-actions{justify-content:flex-end;margin-top:12px}
+.global-config-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 14px;margin-top:12px}
+.global-config-actions p{margin:0}
+.global-config-buttons{display:flex;gap:8px}
+@media(max-width:620px){.global-config-actions{grid-template-columns:minmax(0,1fr)}.global-config-buttons .btn{flex:1}}
 .toast{left:50%;right:auto;top:22px;bottom:auto;transform:translateX(-50%);min-width:280px;max-width:min(560px,calc(100vw - 32px));display:flex;align-items:center;gap:10px;padding:12px 16px;z-index:50;background:rgba(17,26,39,.96);border-color:rgba(104,160,205,.22);box-shadow:0 18px 55px rgba(0,0,0,.38);backdrop-filter:blur(18px);font-size:10px;line-height:1.45;pointer-events:none}
 .toast.bad{background:rgba(46,19,24,.97);border-color:rgba(238,124,137,.42);color:#ffd7dc}
 .toast-icon{width:20px;height:20px;flex:0 0 20px;display:grid;place-items:center;border-radius:50%;background:rgba(98,220,168,.13);color:var(--green);font-size:11px;font-weight:800}
 .toast.bad .toast-icon{background:rgba(238,124,137,.14);color:var(--red)}
 .toast-message{min-width:0;overflow-wrap:anywhere}
-@media(max-width:620px){.fallback-rule{grid-template-columns:1fr;padding-right:12px}.fallback-rule label:nth-of-type(4),.fallback-rule label:nth-of-type(5){grid-column:auto}.fallback-rule .fallback-remove{position:static;justify-self:start}.global-config-actions{justify-content:stretch}.global-config-actions .btn{flex:1}.toast{top:12px;min-width:0;width:calc(100vw - 24px)}}
+@media(max-width:620px){.fallback-rule{grid-template-columns:1fr;padding-right:12px}.fallback-rule label:nth-of-type(4),.fallback-rule label:nth-of-type(5){grid-column:auto}.fallback-rule .fallback-remove{position:static;justify-self:start}.toast{top:12px;min-width:0;width:calc(100vw - 24px)}}
 
 /* Compact spacing on desktop; mobile sizing is unchanged. */
 @media(min-width:701px){
@@ -335,8 +338,8 @@ html[data-theme="light"] #traffic-period button[aria-pressed="true"]{background:
 .account-action{position:relative;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--soft);cursor:pointer}
 .account-action:is(:hover,:focus-visible){background:rgba(124,155,197,.13);color:var(--text,#eaf1fb)}
 html[data-theme="light"] .account-action:is(:hover,:focus-visible){color:#243e58}
-.account-action[data-act="delete"]{color:#b4909a}
-html[data-theme="light"] .account-action[data-act="delete"]{color:#985b68}
+.account-action[data-act="delete"]{color:#df8d9b}
+html[data-theme="light"] .account-action[data-act="delete"]{color:#ad455b}
 #page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#ff9fa9;background:rgba(238,124,137,.14)}
 html[data-theme="light"] #page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#a62f46}
 .account-action:disabled{opacity:.4;cursor:default}
@@ -416,6 +419,7 @@ html[data-theme="light"] #page-overview .health-icon{background:#ecfdf5;color:#0
  #page-overview .overview-stack>.health-panel{grid-area:health}
  #page-overview .overview-stack>.services{grid-area:services}
  #page-overview .overview-stack>.traffic-panel{grid-area:traffic}
+ #page-overview .traffic-panel .wave{height:56px}
 }
 #page-accounts .accounts-list{gap:0;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#172338,#101a2a);box-shadow:0 2px 9px rgba(12,23,39,.06)}
 html[data-theme="light"] #page-accounts .accounts-list{background:#fcfdff}
@@ -470,8 +474,8 @@ html[data-theme="light"] #log-service button[aria-pressed="true"]{background:#ff
 #page-system .backup-row b{white-space:nowrap;overflow-wrap:normal}
 #page-system .backup-row .row-actions{grid-column:auto;gap:1px;padding:0}
 #page-system .backup-row .icon-btn{display:grid;place-items:center;width:30px;height:34px;border:0;background:transparent;box-shadow:none;border-radius:8px;color:#94a3b8}
-#page-system .backup-row .icon-btn[data-act="delete"]{color:#b4909a}
-html[data-theme="light"] #page-system .backup-row .icon-btn[data-act="delete"]{color:#985b68}
+#page-system .backup-row .icon-btn[data-act="delete"]{color:#df8d9b}
+html[data-theme="light"] #page-system .backup-row .icon-btn[data-act="delete"]{color:#ad455b}
 html[data-theme="light"] #page-system .backup-row .icon-btn:not([data-act="delete"]){color:#64748b}
 #page-system .backup-row .icon-btn:is(:hover,:focus-visible){background:rgba(131,165,203,.14)}
 #page-system .backup-row .icon-btn[data-act="delete"]:is(:hover,:focus-visible){color:#ff9fa9;background:rgba(239,68,68,.12)}
@@ -488,7 +492,8 @@ html:not([data-theme="light"]) #page-system :is(#do-xport-update,.credential-foo
 #page-system .system-config{display:flex;flex-direction:column;margin:0}
 #page-system .settings-form{display:flex;flex-direction:column;flex:1}
 #page-system .settings-fields{margin-bottom:16px}
-#page-system .settings-form .form-actions{margin-top:auto}
+#page-system .settings-form .form-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;margin-top:auto}
+@media(max-width:620px){#page-system .settings-form .form-actions{grid-template-columns:1fr}#page-system .settings-form .form-actions .btn{justify-self:end}}
 .system-form-heading{color:var(--soft);font-weight:700;font-size:12px;padding-top:10px;border-top:1px solid var(--line)}
 .system-form-heading:first-child{padding-top:0;border-top:0}
 #page-system .system-config input{min-width:0}

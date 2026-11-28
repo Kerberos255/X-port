@@ -235,7 +235,7 @@ html[data-theme="light"] #fw-detail-dialog .fw-detail-actions .btn.danger{
 #page-firewall .fw-usage.used{color:#64d9b4}
 #page-firewall .fw-usage.idle{color:#9daec3}
 #page-firewall .fw-usage.unknown{color:#e4b768}
-#page-firewall .fw-policy{display:inline-flex;align-items:center;border-radius:7px;padding:5px 9px;font-size:12px;font-weight:750}
+#page-firewall .fw-policy{display:inline-flex;align-items:center;border-radius:7px;padding:5px 8px;font-size:12px;font-weight:750;white-space:nowrap}
 #page-firewall .fw-policy.allow{color:#72d4aa;background:rgba(53,178,132,.12)}
 #page-firewall .fw-policy.deny{color:#ee9f9a;background:rgba(213,88,82,.14)}
 #page-firewall .fw-toggle-cell{display:flex;align-items:center;gap:4px}
@@ -244,7 +244,8 @@ html[data-theme="light"] #fw-detail-dialog .fw-detail-actions .btn.danger{
 #page-firewall .fw-switch.on{background:#149c88;border-color:#149c88}
 #page-firewall .fw-switch.on>span{transform:translateX(19px)}
 #page-firewall .fw-switch:disabled{cursor:not-allowed;opacity:.48}
-#page-firewall .fw-switch-caption{color:#9babc1;font-size:10px}
+#page-firewall .fw-switch-caption{color:#b6c7dd;font-size:11px;font-weight:600}
+html[data-theme="light"] #page-firewall .fw-switch-caption{color:#4a617b}
 #page-firewall .fw-actions{display:flex;align-items:center;gap:4px;white-space:nowrap;flex-wrap:wrap}
 #page-firewall .fw-actions .btn{min-width:0;min-height:var(--compact-button-size);padding:6px 8px;font-size:var(--compact-button-font);border-color:transparent;background:transparent;color:var(--soft)}
 #page-firewall .fw-actions .btn:focus-visible{outline:2px solid var(--button-focus,#0d9488);outline-offset:1px}
@@ -342,14 +343,14 @@ html[data-theme="light"] #page-firewall .fw-usage-link{background:transparent;co
 html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
 @media(min-width:701px){
  #page-firewall .fw-table{min-width:1050px}
- #page-firewall .fw-table th:nth-child(1){width:10%}
+ #page-firewall .fw-table th:nth-child(1){width:12%}
  #page-firewall .fw-table th:nth-child(2){width:12%}
- #page-firewall .fw-table th:nth-child(3){width:17%}
- #page-firewall .fw-table th:nth-child(4){width:12%}
- #page-firewall .fw-table th:nth-child(5){width:9%}
- #page-firewall .fw-table th:nth-child(6){width:9%}
+ #page-firewall .fw-table th:nth-child(3){width:15%}
+ #page-firewall .fw-table th:nth-child(4){width:10%}
+ #page-firewall .fw-table th:nth-child(5){width:10%}
+ #page-firewall .fw-table th:nth-child(6){width:8%}
  #page-firewall .fw-table th:nth-child(7){width:10%}
- #page-firewall .fw-table th:nth-child(8){width:9%}
+ #page-firewall .fw-table th:nth-child(8){width:11%}
  #page-firewall .fw-table th:nth-child(9){width:12%}
  #page-firewall .fw-table td:nth-child(5){overflow:visible}
  #page-firewall .fw-table td:nth-child(6){overflow:hidden}
@@ -380,12 +381,6 @@ html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;
  white-space:nowrap
 }
-@media(min-width:701px){
- #page-firewall .fw-table th:nth-child(1){width:12%}
- #page-firewall .fw-table th:nth-child(3){width:16%}
- #page-firewall .fw-table th:nth-child(6){width:8%}
-}
-
 /* The medium viewport intentionally scrolls only the table, not the page. */
 #page-firewall .fw-scroll-hint{display:none;margin:0 0 7px;color:var(--muted);
  font-size:12px;line-height:1.4}
@@ -403,4 +398,4 @@ html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
 #page-firewall .fw-preview-banner{padding:7px 11px;font-size:11.5px}
 
 html[data-theme="light"] #page-firewall .fw-flag{color:#176d62;background:#edf8f6;border-color:#c4e2de}
-#page-firewall .fw-source{white-space:normal;overflow-wrap:normal;padding-inline:5px}
+#page-firewall .fw-source{white-space:nowrap;padding-inline:5px}

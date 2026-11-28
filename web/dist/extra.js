@@ -73,8 +73,8 @@ function renderXrayUpdateState(d,error=''){
  if(!stateEl||!cur||!latest||!note||!btn)return
  if(error){stateEl.className='status bad';stateEl.innerHTML='<i></i>检查失败';latest.textContent='—';note.textContent=error;note.hidden=false;btn.disabled=true;btn.textContent='更新 Xray';return}
  if(!d){btn.disabled=true;btn.textContent='更新 Xray';stateEl.className='status';stateEl.innerHTML='<i></i>检查中';note.textContent='';note.hidden=true;return}
- cur.textContent=d.current?`v${String(d.current).replace(/^v/,'')}`:'未安装'
- latest.textContent=d.latest?`v${String(d.latest).replace(/^v/,'')}`:'—'
+ cur.textContent=formatXrayVersion(d.current,'未安装')
+ latest.textContent=formatXrayVersion(d.latest)
  stateEl.className=`status ${d.available?'update-available':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
  note.textContent='';note.hidden=true
  btn.disabled=!d.available;btn.textContent=d.available?'更新 Xray':'已是最新'
