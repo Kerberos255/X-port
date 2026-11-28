@@ -247,17 +247,23 @@ function accountUsageV3(a){
  const month=Number(a.monthUpBytes||0)+Number(a.monthDownBytes||0)
  const pct=quota?Math.min(100,used/quota*100):0
  const sub=`累计 ${fmtBytes(a.allTimeBytes||0)}`
- return `<button type="button" class="usage-cell traffic-account" data-act="traffic" aria-label="${esc(a.name)} · 月度流量明细"><small>${quota?'配额'+(a.monthlyReset?' · 每月 1 日重置':''):'本月'}</small><b>${fmtBytes(quota?used:month)}${quota?` / ${fmtBytes(quota)}`:''}</b><span class="mini-bar" aria-hidden="true"${quota?'':' style="visibility:hidden"'}>${quota?`<i style="width:${pct}%"></i>`:''}</span><small>${sub}</small></button>`
+ return `<button type="button" class="usage-cell traffic-account account-hint" data-act="traffic" data-tooltip="查看月度流量" aria-label="${esc(a.name)} · 月度流量明细"><small>${quota?'配额'+(a.monthlyReset?' · 每月 1 日重置':''):'本月'}</small><b>${fmtBytes(quota?used:month)}${quota?` / ${fmtBytes(quota)}`:''}</b><span class="mini-bar" aria-hidden="true"${quota?'':' style="visibility:hidden"'}>${quota?`<i style="width:${pct}%"></i>`:''}</span><small>${sub}</small></button>`
 }
 async function openAccountTrafficV3(a){
- openModal(`<div class="modal-title"><span>TRAFFIC</span><h2>${esc(a.name)} · 月度流量</h2></div><div id="account-traffic-detail" role="status">正在读取…</div>`)
+ openModal(`<div class="modal-title"><span>TRAFFIC</span><h2>${esc(a.name)} · 月度流量统计</h2></div><div id="account-traffic-detail" role="status">正在读取…</div>`)
  const target=$('#account-traffic-detail')
  try{
   const history=await api(`/api/accounts/${a.id}/traffic`)
   if(!target.isConnected)return
   target.removeAttribute('role')
-  const rows=history.months.map(m=>`<tr><th scope="row">${esc(m.month)}${m.status==='partial'?'<small> · 自开始记录日起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
-  target.innerHTML=`<p class="muted">自 ${esc(history.since)} 开始记录。这里显示完整月度记录，不受手动重置影响。</p><table class="traffic-history"><thead><tr><th scope="col">月份</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead><tbody>${rows}</tbody></table>`
+  const current=history.months[0]
+  const monthTotal=Number(a.monthUpBytes||0)+Number(a.monthDownBytes||0)
+  const rows=history.months.map((m,index)=>`<tr${index===0?' class="traffic-current"':''}><th scope="row"><span class="traffic-month">${esc(m.month)}${index===0?'<span class="traffic-month-badge">本月</span>':''}</span>${m.status==='partial'?'<small>自开始记录日起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3" class="traffic-unrecorded">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
+  target.innerHTML=`<dl class="traffic-detail-summary"><div><dt>本月消耗${current?` <span>(${esc(current.month)})</span>`:''}</dt><dd>${fmtBytes(monthTotal)}</dd></div><div><dt>历史累计</dt><dd>${fmtBytes(a.allTimeBytes||0)}</dd></div></dl>
+   <p class="muted traffic-history-note">自 ${esc(history.since)} 开始记录。重置本月流量不影响表中记录。</p>
+   <div class="traffic-history-frame"><table class="traffic-history"><thead><tr><th scope="col">月份</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead><tbody>${rows}</tbody></table></div>
+   <div class="form-actions"><button type="button" id="traffic-detail-close" class="btn ghost">关闭</button></div>`
+  target.querySelector('#traffic-detail-close').onclick=closeModal
  }catch(e){if(target.isConnected)target.textContent=e.message}
 }
 const accountActionIconsV3={
@@ -268,7 +274,7 @@ const accountActionIconsV3={
  delete:'<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>'
 }
 function accountActionV3(action,label,disabled=false){
- return `<button type="button" class="account-action" data-act="${action}" aria-label="${label}" ${disabled?'disabled':''}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${accountActionIconsV3[action]}</svg></button>`
+ return `<button type="button" class="account-action account-hint" data-act="${action}" aria-label="${label}" data-tooltip="${label}" ${disabled?'disabled':''}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${accountActionIconsV3[action]}</svg></button>`
 }
 function accountActionsV3(a){
  const toggleTitle=a.enabled?'停用账号':a.disabledReason==='quota'?'额度已用完':a.disabledReason==='expiry'?'账号已到期':'启用账号'

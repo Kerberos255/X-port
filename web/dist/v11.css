@@ -316,12 +316,35 @@ html[data-theme="light"] #traffic-period button[aria-pressed="true"]{background:
  .summary-strip>div>b{font-size:15px}
 }
 #page-accounts .account-row>.traffic-account{display:grid;text-align:left;gap:2px;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;cursor:pointer;font:inherit}
-#page-accounts .traffic-account:is(:hover,:focus-visible){border-color:var(--line)}
+#page-accounts .traffic-account:hover{background:rgba(124,155,197,.13)}
+#page-accounts .traffic-account:focus-visible{outline:2px solid var(--button-focus,#0d9488);outline-offset:1px}
 #page-accounts .traffic-account .mini-bar{display:block}
+.traffic-detail-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.traffic-detail-summary>div{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:rgba(124,155,197,.08)}
+.traffic-detail-summary dt{color:var(--soft);font-size:12px}
+.traffic-detail-summary dt span{white-space:nowrap}
+.traffic-detail-summary dd{margin:4px 0 0;font-size:20px;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.traffic-history-note{margin:12px 0 8px;font-size:12px}
+.traffic-history-frame{overflow:hidden;border:1px solid var(--line);border-radius:10px}
 .traffic-history{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
-.traffic-history th,.traffic-history td{padding:6px;text-align:right;border-bottom:1px solid var(--line)}
+.traffic-history th,.traffic-history td{padding:8px 12px;text-align:right}
+.traffic-history thead{background:rgba(124,155,197,.10);color:var(--soft)}
+.traffic-history tbody td{border-top:1px solid var(--line);color:var(--soft)}
+.traffic-history tbody th{border-top:1px solid var(--line);font-weight:500}
 .traffic-history th:first-child{text-align:left}
-.traffic-history small{color:var(--muted)}
+.traffic-history tbody td:last-child:not(.traffic-unrecorded){font-weight:700;color:inherit}
+.traffic-history .traffic-unrecorded{text-align:center;color:var(--muted)}
+.traffic-history .traffic-current{background:rgba(20,155,140,.10)}
+.traffic-month{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.traffic-month-badge{display:inline-block;border-radius:4px;padding:1px 5px;background:rgba(20,155,140,.15);color:var(--cyan);font-size:10px;font-weight:650;white-space:nowrap}
+html[data-theme="light"] .traffic-month-badge{color:#0b7268}
+.traffic-history small{display:block;margin-top:2px;color:var(--muted);font-size:10px}
+@media(max-width:440px){
+ .traffic-detail-summary{gap:8px}
+ .traffic-detail-summary>div{padding:9px}
+ .traffic-detail-summary dd{font-size:18px}
+ .traffic-history th,.traffic-history td{padding:7px 6px}
+}
 #modal .editor-policy{cursor:default}
 #modal .editor-policy-control{display:inline-flex;gap:0;cursor:pointer;position:relative}
 .editor-policy input:disabled+.editor-policy-track{opacity:.45;cursor:not-allowed}
@@ -343,7 +366,9 @@ html[data-theme="light"] .account-action[data-act="delete"]{color:#ad455b}
 #page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#ff9fa9;background:rgba(238,124,137,.14)}
 html[data-theme="light"] #page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#a62f46}
 .account-action:disabled{opacity:.4;cursor:default}
-.account-action:is(:hover,:focus-visible):not(:disabled)::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);padding:4px 7px;border-radius:6px;background:#111c2d;color:#f4f7fb;font-size:11px;line-height:1.2;white-space:nowrap;pointer-events:none}
+.account-hint{position:relative}
+#page-accounts .account-row:has(.account-hint:is(:hover,:focus-visible):not(:disabled)){position:relative;z-index:2}
+.account-hint:is(:hover,:focus-visible):not(:disabled)::after{content:attr(data-tooltip);position:absolute;z-index:2;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);padding:4px 7px;border-radius:6px;background:#111c2d;color:#f4f7fb;font-size:11px;line-height:1.2;white-space:nowrap;pointer-events:none}
 .account-action:last-child::after{left:auto!important;right:0;transform:none!important}
 @media(min-width:1101px){
  #page-accounts .account-row{grid-template-columns:minmax(120px,1.25fr) 54px 58px minmax(92px,.8fr) minmax(111px,1fr) 57px auto}

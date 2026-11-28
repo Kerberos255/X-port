@@ -663,14 +663,30 @@ cat > "$TMP/__driver.js" <<'JS'
          !trafficNote.dataset.tip.includes('100 B')||trafficNote.tabIndex!==0)
         throw new Error('legacy combined traffic gap must be a tooltip only')
       Object.assign(mock,{allTimeBytes:890})
+      await loadAccounts()
       document.querySelector('#traffic-period [data-period="month"]').click()
       checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
       if(!trafficNote.hidden) throw new Error('lifetime gap leaked into monthly summary')
-      document.querySelector('.traffic-account').click()
-      await waitForTextContains('#account-traffic-detail','未记录')
-      if(!document.querySelector('#account-traffic-detail').textContent.includes('自开始记录日起'))
-        throw new Error('history did not distinguish partial and unrecorded months')
-      document.querySelector('#modal-close').click()
+      const trafficButton=document.querySelector('.traffic-account'), editButton=document.querySelector('.account-action[data-act="edit"]')
+      if(![trafficButton,editButton].every(b=>b.classList.contains('account-hint'))||
+         trafficButton.dataset.tooltip!=='查看月度流量'||editButton.dataset.tooltip!=='编辑账号')
+        throw new Error('traffic and edit controls should use one tooltip style')
+      async function checkTrafficDetail(monthTotal){
+        document.querySelector('.traffic-account').click()
+        await waitForTextContains('#account-traffic-detail','未记录')
+        const detail=document.querySelector('#account-traffic-detail')
+        if(!detail.textContent.includes('自开始记录日起')||
+           detail.querySelector('.traffic-unrecorded')?.getAttribute('colspan')!=='3'||
+           detail.querySelector('.traffic-month-badge')?.textContent!=='本月'||
+           detail.querySelector('.traffic-current td:last-child')?.textContent!=='357 B'||
+           [...detail.querySelectorAll('.traffic-detail-summary dd')].map(x=>x.textContent).join()!==monthTotal+',890 B'||
+           detail.querySelector('canvas,svg,[class*="trend"]'))
+          throw new Error('history summary must preserve monthly display, lifetime and the raw ledger')
+        detail.querySelector('#traffic-detail-close').click()
+        if(!document.querySelector('#modal').classList.contains('hidden'))
+          throw new Error('traffic modal footer must close the dialog')
+      }
+      await checkTrafficDetail('357 B')
       const monthResetBefore=globalThis.__mockAccountResetCalls
       document.querySelector('.account-row [data-act="reset"]').click()
       await new Promise(resolve=>setTimeout(resolve,60))
@@ -683,6 +699,7 @@ cat > "$TMP/__driver.js" <<'JS'
          mock.lifetimeUpBytes!==300||mock.lifetimeDownBytes!==590||mock.upBytes!==80||mock.downBytes!==123)
         throw new Error('monthly reset changed cumulative or quota data')
       checkTrafficSummary('本月','↑ 0 B','↓ 0 B','0 B')
+      await checkTrafficDetail('0 B')
       Object.assign(mock,{monthUpBytes:123,monthDownBytes:234})
       Object.assign(mock,{quotaBytes:900,monthlyReset:true})
       await loadAccounts()
