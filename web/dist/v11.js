@@ -1,7 +1,5 @@
 /* Show XHTTP runtime defaults without saving them. */
-function applyXHTTPDefaultHintsV11(html){
- const template=document.createElement('template')
- template.innerHTML=html
+function applyXHTTPDefaultHints(root){
  const hints=[
   ['#expert-xhttp-padding','100-1000（默认）'],
   ['#expert-xhttp-postbytes','1000000（默认）'],
@@ -10,7 +8,7 @@ function applyXHTTPDefaultHintsV11(html){
   ['#expert-xhttp-method','POST（默认）'],
  ]
  for(const [selector,placeholder] of hints){
-  const input=template.content.querySelector(selector)
+  const input=root.querySelector(selector)
   if(!input)continue
   const current=String(input.getAttribute('value')||'').trim()
   if(current===''||(selector==='#expert-xhttp-buffered'&&current==='0')){
@@ -19,11 +17,7 @@ function applyXHTTPDefaultHintsV11(html){
    input.classList.add('xhttp-default-hint')
   }
  }
- return template.innerHTML
 }
-
-const renderExpertV3BeforeXHTTPHintsV10=renderExpertV3
-renderExpertV3=(...args)=>applyXHTTPDefaultHintsV11(renderExpertV3BeforeXHTTPHintsV10(...args))
 
 /* Structured fallbacks and editable global Xray sections. */
 const fallbackKnownKeysV11=new Set(['name','alpn','path','dest','xver'])
@@ -53,15 +47,13 @@ function fallbackSectionHTMLV11(raw){
  </div>`
 }
 
-function upgradeFallbackEditorV11(html){
- const template=document.createElement('template')
- template.innerHTML=html
- const source=template.content.querySelector('#expert-fallbacks')
- if(!source)return html
+function upgradeFallbackEditor(root){
+ const source=root.querySelector('#expert-fallbacks')
+ if(!source)return
  const raw=source.value||source.textContent||'[]'
  const oldContainer=source.closest('label')||source
  oldContainer.remove()
- const sections=[...template.content.querySelectorAll('.expert-section')]
+ const sections=[...root.querySelectorAll('.expert-section')]
  const tls=sections.find(s=>String(s.querySelector('.expert-section-title')?.textContent||'').trim().startsWith('TLS'))
  const common=sections.find(s=>String(s.querySelector('.expert-section-title')?.textContent||'').trim().startsWith('通用'))
  const holder=document.createElement('template')
@@ -69,12 +61,8 @@ function upgradeFallbackEditorV11(html){
  const node=holder.content.firstElementChild
  if(tls)tls.after(node)
  else if(common)common.after(node)
- else template.content.append(node)
- return template.innerHTML
+ else root.append(node)
 }
-
-const renderExpertV3BeforeV11=renderExpertV3
-renderExpertV3=(...args)=>upgradeFallbackEditorV11(renderExpertV3BeforeV11(...args))
 
 function fallbackExtraV11(row){
  try{return JSON.parse(decodeURIComponent(row.dataset.extra||'%7B%7D'))||{}}catch{return {}}
@@ -130,13 +118,8 @@ document.addEventListener('click',e=>{
  if(remove){const section=remove.closest('.fallback-section');remove.closest('.fallback-rule')?.remove();syncFallbackSourceV11(section)}
 })
 document.addEventListener('input',e=>{const section=e.target.closest?.('.fallback-section');if(section)syncFallbackSourceV11(section)})
-document.addEventListener('click',e=>{
- if(!e.target.closest('#save-expert'))return
- const section=document.querySelector('.fallback-section')
- if(section&&!syncFallbackSourceV11(section,true)){e.preventDefault();e.stopImmediatePropagation()}
-},true)
-
 let xrayGlobalLoadedV11=false
+let globalReadIDV11=0,globalDraftRevisionV11=0,globalSavingV11=false
 function injectGlobalXrayEditorV11(){
  if(document.querySelector('#xray-global-config-panel'))return
  const page=document.querySelector('#page-xray'),log=page?.querySelector('.log-panel')
@@ -149,10 +132,18 @@ function injectGlobalXrayEditorV11(){
   <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" aria-describedby="xray-global-help xray-global-apply-note" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
   <div class="global-config-actions"><p class="muted tiny" id="xray-global-apply-note">未保留的区段会被移除；校验通过后重启 Xray。</p><div class="global-config-buttons"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button" aria-describedby="xray-global-apply-note">验证并应用</button></div></div>`
  log.parentNode.insertBefore(panel,log)
+ panel.querySelector('#xray-global-config').addEventListener('input',()=>{
+  globalDraftRevisionV11++
+  globalStateV11('未保存')
+ })
  panel.querySelector('#format-xray-global').onclick=()=>{
   const editor=panel.querySelector('#xray-global-config')
   if(!editor.value.trim())return
-  try{editor.value=JSON.stringify(parseGlobalXrayEditorV11(),null,2)}
+  try{
+   const before=editor.value
+   editor.value=JSON.stringify(parseGlobalXrayEditorV11(),null,2)
+   if(editor.value!==before){globalDraftRevisionV11++;globalStateV11('未保存')}
+  }
   catch(err){toast(err.message,true)}
  }
  panel.querySelector('#reload-xray-global').onclick=()=>loadGlobalXrayConfigV11(true)
@@ -164,14 +155,21 @@ function globalStateV11(text,ok=false){
 }
 async function loadGlobalXrayConfigV11(force=false){
  injectGlobalXrayEditorV11()
- if(xrayGlobalLoadedV11&&!force)return
+ if(globalSavingV11||(!force&&(xrayGlobalLoadedV11||globalDraftRevisionV11)))return
  const editor=document.querySelector('#xray-global-config');if(!editor)return
+ const id=++globalReadIDV11,revision=globalDraftRevisionV11,before=editor.value
  globalStateV11('读取中')
  try{
   const d=await api('/api/xray/config')
+  if(id!==globalReadIDV11)return
+  if(revision!==globalDraftRevisionV11||editor.value!==before){globalStateV11('未保存');return}
   editor.value=JSON.stringify(d.config||{},null,2)
   xrayGlobalLoadedV11=true;globalStateV11('已读取',true)
- }catch(err){globalStateV11('读取失败');toast(err.message,true)}
+ }catch(err){
+  if(id!==globalReadIDV11)return
+  if(revision!==globalDraftRevisionV11||editor.value!==before){globalStateV11('未保存');return}
+  globalStateV11('读取失败');toast(err.message,true)
+ }
 }
 function parseGlobalXrayEditorV11(){
  const raw=document.querySelector('#xray-global-config')?.value||'{}'
@@ -185,6 +183,9 @@ function parseGlobalXrayEditorV11(){
 async function saveGlobalXrayConfigV11(){
  const button=document.querySelector('#save-xray-global')
  const editor=document.querySelector('#xray-global-config')
+ if(globalSavingV11)return
+ const revision=globalDraftRevisionV11,before=editor.value
+ const draftChanged=()=>revision!==globalDraftRevisionV11||editor.value!==before
  let config
  try{config=parseGlobalXrayEditorV11()}
  catch(err){toast(err.message,true);return}
@@ -193,6 +194,9 @@ async function saveGlobalXrayConfigV11(){
   detail:'先校验配置，通过后将重启 Xray。若新配置启动失败，会尝试恢复旧配置。',
   confirmText:'验证并应用'
  }))return
+ if(draftChanged()){toast('草稿已更改，请重新确认应用',true);return}
+ globalSavingV11=true
+ globalReadIDV11++
  button.disabled=true
  globalStateV11('验证中')
  try{
@@ -209,14 +213,15 @@ async function saveGlobalXrayConfigV11(){
     if(!sameJSONV3(fresh.config,config))
      throw uncertainMutationV3('最新 Xray 高级配置与提交内容不一致')
     await confirmXrayReadyV3()
-    editor.value=JSON.stringify(fresh.config||{},null,2)
+    const changed=draftChanged()
+    if(!changed)editor.value=JSON.stringify(fresh.config||{},null,2)
+    globalStateV11(changed?'未保存':'已应用',!changed)
     xrayGlobalLoadedV11=true
    }
   })
-  globalStateV11('已应用',true)
   toast('全局 Xray 高级配置已应用')
  }catch(err){globalStateV11('应用结果待核对');toast(err.message,true)}
- finally{button.disabled=false}
+ finally{globalSavingV11=false;button.disabled=false}
 }
 
 function initV11(){
@@ -227,112 +232,3 @@ function initV11(){
  if(window.state?.page==='xray')void loadGlobalXrayConfigV11(false)
 }
 initV11()
-
-;(() => {
- function toastEmphasisV11(msg,bad=false){
-  const e=$('#toast')
-  if(!e)return
-  e.replaceChildren()
-  const icon=document.createElement('span')
-  icon.className='toast-icon'
-  icon.textContent=bad?'!':'✓'
-  const text=document.createElement('span')
-  text.className='toast-message'
-  text.textContent=String(msg??'')
-  e.append(icon,text)
-  e.classList.remove('hidden')
-  e.classList.toggle('bad',bad)
-  e.setAttribute('role',bad?'alert':'status')
-  e.setAttribute('aria-live',bad?'assertive':'polite')
-  clearTimeout(toastEmphasisV11.t)
-  toastEmphasisV11.t=setTimeout(()=>e.classList.add('hidden'),bad?6500:3000)
- }
- async function openCloneModalRandomPortV11(id){
-  const a=state.accounts.find(x=>x.id===id)
-  openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a?.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>新账号名<input name="name" value="${esc((a?.name||'account')+' copy')}" required></label><label>新端口<input id="clone-port" name="port" type="number" min="1" max="65535" placeholder="正在随机分配…"></label><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`)
-  $('#clone-cancel').onclick=closeModal
-  const portInput=$('#clone-port')
-  try{
-   const d=await api('/api/accounts/port-suggestion')
-   if(!$('#clone-form'))return
-   portInput.value=d.port||''
-  }catch(err){toastEmphasisV11(err.message,true)}
-  $('#clone-form').onsubmit=async e=>{
-   e.preventDefault()
-   const form=e.currentTarget,f=new FormData(form),button=form.querySelector('button[type=submit]')
-   button.disabled=true;button.textContent='克隆中…'
-   try{
-    await api(`/api/accounts/${id}/clone`,{method:'POST',body:JSON.stringify({name:f.get('name'),port:Number(f.get('port')||0)})})
-    closeModal();await loadAccounts();await loadOverview();toastEmphasisV11('账号已克隆')
-   }catch(err){toastEmphasisV11(err.message,true);button.disabled=false;button.textContent='克隆并应用'}
-  }
- }
- toast=toastEmphasisV11
- openCloneModal=openCloneModalRandomPortV11
-})()
-
-/* Reliable clone-account interception. */
-async function openCloneModalV12(id){
- const a=state.accounts.find(x=>Number(x.id)===id)
- if(!a)return toast('源账号已不存在，请刷新列表',true)
- openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>新账号名<input name="name" value="${esc((a.name||'account')+' copy')}" required></label><label>新端口<input id="clone-port" name="port" type="number" min="1" max="65535" placeholder="正在随机分配…"></label><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`)
- $('#clone-cancel').onclick=closeModal
- const portInput=$('#clone-port')
- try{
-  const suggested=await api('/api/accounts/port-suggestion')
-  if(!$('#clone-form'))return
-  portInput.value=suggested.port||''
- }catch(err){toast(err.message,true)}
- $('#clone-form').onsubmit=async e=>{
-  e.preventDefault()
-  const form=e.currentTarget
-  if(form.dataset.submitting==='1')return
-  form.dataset.submitting='1'
-  const f=new FormData(form),name=String(f.get('name')||'').trim(),port=Number(f.get('port')||0)
-  const button=form.querySelector('button[type=submit]')
-  button.disabled=true;button.textContent='克隆中…'
-  try{
-   const snapshot=await api('/api/accounts')
-   const before=new Set((snapshot.accounts||[]).map(x=>Number(x.id)))
-   const body={name,port,protocol:a.protocol}
-   let clonedID=0
-   const outcome=await XportOperation.run({
-    title:'正在克隆账号',detail:name,
-    perform:async()=>{
-     const result=await createAccountWithRecoveryV3(body,before,
-      ()=>api(`/api/accounts/${id}/clone`,{method:'POST',body:JSON.stringify({name,port})}))
-     clonedID=Number(result.value?.id||0)
-     if(!clonedID){
-      const created=await readCreatedAccountV3(before,body)
-      clonedID=Number(created?.id||0)
-     }
-     if(!clonedID)throw uncertainMutationV3('克隆结果尚未找到匹配的新账号 ID')
-     return result
-    },
-    verify:async()=>{
-     const rows=await XportOperation.refreshAccounts()
-     if(!rows.some(x=>Number(x.id)===clonedID&&x.name===name&&
-       String(x.protocol).toLowerCase()===String(a.protocol).toLowerCase()&&
-       (!port||Number(x.port)===port)))
-      throw uncertainMutationV3('新账号尚未在克隆结果中确认')
-    }
-   })
-   closeModal()
-   toast('账号已克隆'+(outcome.xrayReady===false?'；Xray 尚未确认恢复':''),outcome.xrayReady===false)
-  }catch(err){
-   toast((err.uncertain?'结果未确认，请先刷新账号列表：':'')+err.message,true)
-   if(!err.applied&&!err.uncertain){button.disabled=false;button.textContent='克隆并应用';form.dataset.submitting='0'}
-  }
- }
-}
-
-document.addEventListener('click',e=>{
- const button=e.target.closest?.('button[data-act="clone"]')
- if(!button||button.disabled)return
- const row=button.closest('.account-row')
- if(!row)return
- e.preventDefault()
- e.stopPropagation()
- e.stopImmediatePropagation()
- void openCloneModalV12(Number(row.dataset.id))
-},true)

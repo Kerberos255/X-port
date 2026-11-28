@@ -38,6 +38,7 @@ func (u *Updater) Rollback() (RollbackInfo, error) {
 		}
 	}
 
+	u.beforeActivation()
 	currentTmp := u.BinaryPath + ".rollback-current"
 	_ = os.Remove(currentTmp)
 	if err := os.Rename(u.BinaryPath, currentTmp); err != nil {

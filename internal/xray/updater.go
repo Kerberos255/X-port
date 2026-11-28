@@ -54,6 +54,15 @@ type Updater struct {
 	Client           *http.Client
 	ReleasesURL      string
 	LatestReleaseURL string
+	// BeforeActivation is called once, after staging and before modifying the
+	// live core or rules. It is not called for checks or no-op updates.
+	BeforeActivation func()
+}
+
+func (u *Updater) beforeActivation() {
+	if u.Service != "" && u.BeforeActivation != nil {
+		u.BeforeActivation()
+	}
 }
 
 func (u *Updater) Check(ctx context.Context) (UpdateInfo, ReleaseAsset, error) {
@@ -218,6 +227,7 @@ func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
 		return info, nil
 	}
 
+	u.beforeActivation()
 	backup := u.BinaryPath + ".previous"
 	hadOld := false
 	if _, err := os.Stat(u.BinaryPath); err == nil {

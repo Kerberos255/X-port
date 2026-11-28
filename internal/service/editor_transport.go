@@ -69,7 +69,7 @@ func editorView(a model.Account) (accountcfg.View, error) {
 	}
 
 	stream := map[string]any{}
-	if err := json.Unmarshal([]byte(defaultAdvancedJSON(a.StreamSettingsJSON)), &stream); err != nil {
+	if err := json.Unmarshal([]byte(defaultConfigJSON(a.StreamSettingsJSON)), &stream); err != nil {
 		v.Editable = false
 		return v, nil
 	}

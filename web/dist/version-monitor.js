@@ -83,9 +83,17 @@
     if(state.handoff?.reloading || state.checking || (!force && !loggedIn())) return null
     state.checking=true
     try {
-      const response=await probe('/api/xport/version')
+      const update=state.handoff?.mode==='update'?state.handoff:null
+      const suffix=update?.operationId?'?update='+encodeURIComponent(update.operationId):''
+      const response=await probe('/api/xport/version'+suffix)
       if(!response.ok)return null
       const info=response.data
+      if(update&&info){
+        if(info.updateResult==='rolled_back'||info.updateResult==='rollback_failed')return info
+        // Do not reload as soon as a candidate answers: it still has to
+        // survive the supervisor's health checks.
+        if(info.updateResult==='pending'||(update.requireOutcome&&info.updateResult!=='updated'))return info
+      }
       // A restart invalidates all in-memory login sessions. The version
       // endpoint remains public (version only); firewall pending metadata
       // remains authenticated and is fetched only when a build changed.
@@ -150,13 +158,13 @@
       return null
     } finally {state.checking=false}
   }
-  async function waitFor(version,{mode='update',previousInstance='',timeoutMs=120000,pollMs=1100,navigationTimeoutMs=12000}={}) {
+  async function waitFor(version,{mode='update',previousInstance='',operationId='',requireOutcome=false,timeoutMs=120000,pollMs=1100,navigationTimeoutMs=12000}={}) {
     if(state.waiting)throw new Error('已有面板更新或重启正在等待完成')
     if(mode!=='restart'&&mode!=='update')throw new Error('无效的面板等待模式')
     if(mode==='restart'&&!previousInstance)throw new Error('缺少重启前的进程标识，无法确认重启完成')
     if(!version)throw new Error('缺少目标版本，无法确认更新完成')
     state.waiting=true
-    state.handoff={mode,expectedVersion:version,previousInstance,reloading:false,deadline:Date.now()+timeoutMs}
+    state.handoff={mode,expectedVersion:version,previousInstance,operationId,requireOutcome,reloading:false,deadline:Date.now()+timeoutMs}
     // The user explicitly confirmed that this operation will reload the UI.
     // Other dialogs, inline editors and pending native firewall recovery still
     // block navigation; only the handoff progress dialog is exempted.
@@ -173,6 +181,10 @@
       )
       while(Date.now()<deadline){
         const info=await check(true)
+        if(mode==='update'&&info?.updateResult==='rolled_back')
+          throw new Error('更新未成功，已恢复旧版本并确认面板运行。')
+        if(mode==='update'&&info?.updateResult==='rollback_failed')
+          throw new Error('更新失败，回滚未确认。请通过 SSH 检查服务，不要重复提交更新。')
         if(state.handoff.reloading){
           const replaced=await Promise.race([navigated,delay(navigationTimeoutMs).then(()=>false)])
           if(!replaced)throw new Error('新进程已确认，但页面未能自动刷新，请检查浏览器连接')

@@ -60,7 +60,6 @@ cat > "$TMP/__mock.js" <<'JS'
   globalThis.__mockHoldNextExpertRead = false
   globalThis.__mockFailNextExpertRead = false
   globalThis.__releaseHeldExpertRead = null
-  globalThis.__legacyCloneHits = 0
   globalThis.__fwConfirmCalls = 0
   globalThis.__fwConfirmResult = false
   globalThis.__fwWriteHold = false
@@ -271,7 +270,7 @@ cat > "$TMP/__mock.js" <<'JS'
       Object.assign(expert,JSON.parse(init.body||'{}'))
       return json(expert)
     }
-    if (path === '/api/accounts/online') return json({connections:{}})
+    if (path === '/api/accounts/online') return json(globalThis.__mockAccountOnline || {connections:{}})
     if (path === '/api/accounts/port-suggestion') return json({port:23741,min:20000,max:60000})
     if (path === '/api/firewall' && method === 'GET') return json({
       backend:'firewalld',active:true,writable:!globalThis.__fwReadOnly,unsafeReason:globalThis.__fwReadOnly?'独立 INPUT 过滤链需要检查':'',managers:['firewalld'],defaultZone:'public',zones:['public'],services:{public:['ssh']},
@@ -451,7 +450,11 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockGlobalConfig=JSON.parse(init.body||'{}').config
       return json({config:globalThis.__mockGlobalConfig})
     }
-    if (path === '/api/xray/config') return json({config:globalThis.__mockGlobalConfig})
+    if (path === '/api/xray/config') {
+      if(globalThis.__heldConfigReads)
+        return new Promise(resolve=>globalThis.__heldConfigReads.push(config=>resolve(json({config}))))
+      return json({config:globalThis.__mockGlobalConfig})
+    }
     return json({ok:true})
   }
   // Act on the real custom confirmation rather than a browser-native
@@ -725,6 +728,21 @@ cat > "$TMP/__driver.js" <<'JS'
       Object.assign(mock,{quotaBytes:0,monthlyReset:false,monthUpBytes:0,monthDownBytes:0,allTimeBytes:0,lifetimeUpBytes:0,lifetimeDownBytes:0,upBytes:0,downBytes:0})
       await loadAccounts()
 
+      globalThis.__mockAccountOnline={peers:{1:2},connections:{1:5}}
+      await loadOnlineConnectionsV3()
+      let online=await waitFor('.account-row .online-pill')
+      if(online.textContent.trim()!=='在线 2'||!online.title.includes('5 条 TCP 连接'))
+        throw new Error('online view must distinguish peer count from raw TCP sockets')
+      globalThis.__mockAccountOnline={connections:{1:3}}
+      await loadOnlineConnectionsV3()
+      online=await waitFor('.account-row .online-pill')
+      if(online.textContent.trim()!=='在线 3')
+        throw new Error('online view must preserve fallback for responses without peer counts')
+      globalThis.__mockAccountOnline={peers:{},connections:{}}
+      await loadOnlineConnectionsV3()
+      online=await waitFor('.account-row .online-pill')
+      if(online.textContent.trim()!=='离线')
+        throw new Error('online view kept stale peer counts')
       const accountSubtitle = await waitFor('.account-row .account-name small')
       if (parseFloat(getComputedStyle(accountSubtitle).fontSize) < 11) throw new Error('account subtitle too small')
       // Status belongs in the badge, not in an internal implementation note.
@@ -737,14 +755,14 @@ cat > "$TMP/__driver.js" <<'JS'
       if (xrayNote.hidden || !xrayNote.textContent.includes('Test update failure')) throw new Error('Xray error message should remain visible')
       renderXrayUpdateState({current:'25.9.11',latest:'25.9.11',available:false})
       const clone = await waitFor('.account-row button[data-act="clone"]')
-      // If capture interception fails, the legacy row onclick will call this replacement.
-      globalThis.openCloneModal = () => { globalThis.__legacyCloneHits++ }
+      const clonesBeforeCancel=globalThis.__mockCloneCalls
       clone.click()
       const cloneForm = await waitFor('#clone-form')
-      const portInput = await waitForValue('#clone-port', '23741')
+      await waitForValue('#clone-port', '23741')
       if ((cloneForm.textContent || '').includes('协议与传输参数会复制')) throw new Error('legacy clone explanation is visible')
-      if (Number(globalThis.__legacyCloneHits || 0) !== 0) throw new Error(`legacy clone handler hits=${globalThis.__legacyCloneHits}`)
       document.querySelector('#clone-cancel').click()
+      if(globalThis.__mockCloneCalls!==clonesBeforeCancel||document.querySelector('#clone-form'))
+        throw new Error('canceling a clone must close the form without writing')
       // Execute the real clone submit twice and verify one POST + new ID.
       document.querySelector('.account-row button[data-act="clone"]').click()
       const liveClone=await waitFor('#clone-form')
@@ -1728,6 +1746,23 @@ cat > "$TMP/__driver.js" <<'JS'
       await saveGlobalXrayConfigV11()
       if(!sameJSONV3(globalThis.__mockGlobalConfig,altered))
         throw new Error('Xray global editor did not persist exact changed JSON')
+      globalThis.__heldConfigReads=[]
+      const slowRead=loadGlobalXrayConfigV11(true)
+      configEditor.value='{"dns":{"servers":["draft"]}}'
+      configEditor.dispatchEvent(new Event('input',{bubbles:true}))
+      globalThis.__heldConfigReads.shift()({dns:{servers:['stale']}})
+      await slowRead
+      if(!configEditor.value.includes('draft')||!document.querySelector('#xray-global-state').textContent.includes('未保存'))
+        throw new Error('slow re-read overwrote unsaved global config')
+      const earlier=loadGlobalXrayConfigV11(true),later=loadGlobalXrayConfigV11(true)
+      const [resolveEarlier,resolveLater]=globalThis.__heldConfigReads
+      resolveLater({dns:{servers:['latest']}})
+      await later
+      resolveEarlier({dns:{servers:['older']}})
+      await earlier
+      globalThis.__heldConfigReads=null
+      if(!configEditor.value.includes('latest')||configEditor.value.includes('older'))
+        throw new Error('older global config response replaced a newer read')
       configEditor.value='{"dns":{}}'
       document.querySelector('#format-xray-global').click()
       if(configEditor.value!==JSON.stringify({dns:{}},null,2)||!sameJSONV3(globalThis.__mockGlobalConfig,altered))
@@ -2031,7 +2066,7 @@ cat > "$TMP/__driver.js" <<'JS'
       newPortInput.value='65536'
       if(newRealityForm.checkValidity())
         throw new Error('port above 65535 accepted by browser form')
-      // The active v9 account editor requires an explicit valid port.
+      // The account editor requires an explicit valid port.
       // Restore one before submitting; clearing it would correctly block
       // the browser form and would not exercise the save API.
       newPortInput.value='23741'

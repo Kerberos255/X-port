@@ -13,7 +13,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 function harness({missingPagehide=false,hangProbe=''}={}){
  let currentVersion='0.2.17',currentInstance='instance-A',pending=false
- let guardStatus=200,dialogOpen=false,editDialog=false
+ let guardStatus=200,dialogOpen=false,editDialog=false,updateResult=''
  const navigations=[],stages=[],toasts=[],apiCalls=[],events=new Map()
  const elements={}
  const mk=(name,extra={})=>Object.assign({id:name,textContent:'',hidden:false,dataset:{},addEventListener(){},removeEventListener(){}},extra)
@@ -77,6 +77,8 @@ function harness({missingPagehide=false,hangProbe=''}={}){
    if(opts.signal?.aborted)return reject(Error('probe aborted'))
    opts.signal?.addEventListener('abort',()=>reject(Error('probe aborted')),{once:true})
   })
+  if(path.startsWith('/api/xport/version?update='))
+   return {ok:true,json:async()=>({version:currentVersion,instance:currentInstance,updateResult})}
   if(path==='/api/xport/version')return {ok:true,json:async()=>({version:currentVersion,instance:currentInstance})}
   if(path==='/api/xport/update-state')
    return guardStatus===200
@@ -112,7 +114,7 @@ function harness({missingPagehide=false,hangProbe=''}={}){
   throw Error('unexpected api '+path)
  }
  const op=context.window.XportOperation
- return {
+ return {setUpdateResult:v=>{updateResult=v},
   context,window,op,dialog:modal,actions,stage,title,detail,dismiss,navigations,stages,toasts,apiCalls,
   setVersion:v=>{currentVersion=v},setInstance:v=>{currentInstance=v},
   setPending:v=>{pending=v},setGuardStatus:v=>{guardStatus=v},setEditDialog:v=>{editDialog=v},
@@ -229,6 +231,27 @@ async function run(){
   h.dismiss.click()
   await action
   assert.equal(h.apiCalls.filter(x=>x.method==='POST').length,1)
+ })
+ await test('candidate version waits for supervisor and reloads only on verified completion',async()=>{
+  const h=harness()
+  h.setVersion('0.2.18')
+  h.setUpdateResult('pending')
+  const waiting=h.window.XportVersionMonitor.waitFor('0.2.18',{operationId:'test-op',requireOutcome:true,timeoutMs:110,pollMs:5})
+  await sleep(20)
+  assert.equal(h.navigations.length,0)
+  h.setUpdateResult('updated')
+  await waiting
+  assert.equal(h.navigations.length,1)
+ })
+ await test('confirmed and failed rollback show specific errors, not timeout or reload',async()=>{
+  for(const [status,want] of [['rolled_back',/已恢复旧版本/],['rollback_failed',/回滚未确认/]]){
+   const h=harness()
+   h.setUpdateResult(status)
+   await assert.rejects(h.window.XportVersionMonitor.waitFor('0.2.18',{
+    operationId:'test-op',requireOutcome:true,timeoutMs:70,pollMs:5
+   }),want)
+   assert.equal(h.navigations.length,0)
+  }
  })
  await test('wrong target version never reports successful update',async()=>{
   const h=harness()

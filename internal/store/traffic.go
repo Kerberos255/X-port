@@ -9,6 +9,12 @@ import (
 
 const trafficCoverageKey = "traffic_history_since"
 
+type TrafficDelta struct {
+	Tag  string
+	Up   int64
+	Down int64
+}
+
 type MonthlyTraffic struct {
 	AccountKey      string `json:"accountKey,omitempty"`
 	Month           string `json:"month"`
@@ -30,6 +36,13 @@ CREATE TABLE IF NOT EXISTS account_monthly_traffic (
   display_base_up INTEGER NOT NULL DEFAULT 0,
   display_base_down INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(account_key, month)
+);
+CREATE TABLE IF NOT EXISTS traffic_counter_checkpoints (
+  account_key TEXT PRIMARY KEY,
+  tag TEXT NOT NULL,
+  generation TEXT NOT NULL,
+  up_bytes INTEGER NOT NULL,
+  down_bytes INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO settings(key,value) VALUES (?,?);`, trafficCoverageKey, time.Now().Format(time.RFC3339))
 	if err != nil {
@@ -55,6 +68,25 @@ func (s *Store) ResetMonthDisplay(accountID int64, month string) error {
 // RecordTraffic settles the new quota period before applying the first batch of
 // the month. Quota, lifetime and monthly accounting commit together.
 func (s *Store) RecordTraffic(deltas []TrafficDelta, now time.Time) error {
+	return s.recordTraffic(deltas, "", nil, now)
+}
+
+type TrafficCounter struct {
+	TrafficDelta
+	UpSeen, DownSeen bool
+}
+
+// RecordTrafficSnapshot advances raw counter checkpoints in the same
+// transaction as monthly, lifetime and quota accounting. A failed write can
+// therefore be retried by reading the still-accumulating Xray counters.
+func (s *Store) RecordTrafficSnapshot(generation string, counters []TrafficCounter, now time.Time) error {
+	if generation == "" {
+		return errors.New("missing Xray counter generation")
+	}
+	return s.recordTraffic(nil, generation, counters, now)
+}
+
+func (s *Store) recordTraffic(deltas []TrafficDelta, generation string, counters []TrafficCounter, now time.Time) error {
 	month := now.Format("2006-01")
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -65,6 +97,20 @@ func (s *Store) RecordTraffic(deltas []TrafficDelta, now time.Time) error {
 		down_bytes=CASE WHEN last_monthly_reset='' THEN down_bytes ELSE 0 END, last_monthly_reset=?
 		WHERE quota_bytes > 0 AND monthly_reset=1 AND last_monthly_reset < ?`, month, month); err != nil {
 		return err
+	}
+	if generation != "" {
+		// Prune live checkpoint metadata on successful polls, not on backup
+		// restore: an unsuccessful restore may need to reinstate those accounts.
+		if _, err = tx.Exec(`DELETE FROM traffic_counter_checkpoints WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`); err != nil {
+			return err
+		}
+	}
+	for _, counter := range counters {
+		delta, err := checkpointTraffic(tx, generation, counter)
+		if err != nil {
+			return err
+		}
+		deltas = append(deltas, delta)
 	}
 	for _, d := range deltas {
 		if d.Up < 0 || d.Down < 0 {
@@ -86,6 +132,53 @@ func (s *Store) RecordTraffic(deltas []TrafficDelta, now time.Time) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func checkpointTraffic(tx *sql.Tx, generation string, counter TrafficCounter) (TrafficDelta, error) {
+	delta := TrafficDelta{Tag: counter.Tag}
+	if counter.Up < 0 || counter.Down < 0 {
+		return delta, errors.New("traffic counter cannot be negative")
+	}
+	var key, lastTag, lastGeneration string
+	var lastUp, lastDown int64
+	err := tx.QueryRow(`SELECT a.traffic_key, COALESCE(c.tag,''), COALESCE(c.generation,''),
+		COALESCE(c.up_bytes,0), COALESCE(c.down_bytes,0)
+		FROM accounts a LEFT JOIN traffic_counter_checkpoints c ON c.account_key=a.traffic_key
+		WHERE a.tag=?`, counter.Tag).Scan(&key, &lastTag, &lastGeneration, &lastUp, &lastDown)
+	if errors.Is(err, sql.ErrNoRows) {
+		return delta, nil // Not an account (e.g. the Xray API inbound).
+	}
+	if err != nil {
+		return delta, err
+	}
+	same := lastGeneration == generation && lastTag == counter.Tag
+	if !same {
+		lastUp, lastDown = 0, 0
+	}
+	up, down := lastUp, lastDown
+	if counter.UpSeen {
+		up = counter.Up
+		delta.Up = counterDifference(up, lastUp)
+	}
+	if counter.DownSeen {
+		down = counter.Down
+		delta.Down = counterDifference(down, lastDown)
+	}
+	if same && up == lastUp && down == lastDown {
+		return delta, nil
+	}
+	_, err = tx.Exec(`INSERT INTO traffic_counter_checkpoints(account_key,tag,generation,up_bytes,down_bytes)
+		VALUES(?,?,?,?,?) ON CONFLICT(account_key) DO UPDATE SET
+		tag=excluded.tag,generation=excluded.generation,up_bytes=excluded.up_bytes,down_bytes=excluded.down_bytes`,
+		key, counter.Tag, generation, up, down)
+	return delta, err
+}
+
+func counterDifference(current, previous int64) int64 {
+	if current < previous {
+		return current // An explicit reset of this direction within the same generation.
+	}
+	return current - previous
 }
 
 func (s *Store) TrafficCoverage() (string, error) {

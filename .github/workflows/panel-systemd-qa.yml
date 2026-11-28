@@ -1,0 +1,22 @@
+name: Panel systemd upgrade QA
+on:
+  push:
+    branches: [qa/systemd-handoff-20261128]
+
+permissions:
+  contents: read
+
+jobs:
+  panel-handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Test isolated panel upgrades and failed-start rollback
+        run: python3 -u scripts/verify-panel-systemd-handoff.py

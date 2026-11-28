@@ -69,6 +69,7 @@ func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
 	if err := os.MkdirAll(assetDir, 0755); err != nil {
 		return GeodataInfo{}, err
 	}
+	u.beforeActivation()
 	type oldFile struct {
 		name   string
 		hadOld bool

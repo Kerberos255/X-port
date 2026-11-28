@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/ops"
 	"github.com/Kerberos255/X-port/internal/panelpath"
 	"github.com/Kerberos255/X-port/internal/service"
+	"github.com/Kerberos255/X-port/internal/store"
 	"github.com/Kerberos255/X-port/internal/xray"
 )
 
@@ -44,8 +46,12 @@ func (s *Server) resetTraffic(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account id")
 		return
 	}
-	if err := s.accounts.ResetTraffic(id); err != nil {
-		writeError(w, 400, err.Error())
+	if err := s.accounts.ResetTrafficContext(r.Context(), id); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, service.ErrAccountRollbackUnconfirmed) || errors.Is(err, service.ErrTrafficSettlement) {
+			status = http.StatusBadGateway
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -89,11 +95,19 @@ func (s *Server) restartXray(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "Xray service is not configured")
 		return
 	}
-	if err := ops.RestartService(s.xrayService); err != nil {
+	settlement, err := s.accounts.RestartCore(r.Context(), func() error { return ops.RestartService(s.xrayService) })
+	if settlement != nil {
+		log.Printf("pre-restart Xray traffic settlement failed: %v", settlement)
+	}
+	if err != nil {
 		writeError(w, 502, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	result := map[string]any{"ok": true}
+	if settlement != nil {
+		result["trafficWarning"] = "could not settle traffic before restart"
+	}
+	writeJSON(w, 200, result)
 }
 func (s *Server) backupDir() string {
 	if strings.TrimSpace(s.dataDir) == "" {
@@ -166,16 +180,15 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
-	current, err := s.store.Snapshot()
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	if _, err := backup.Create(dir, current); err != nil {
-		writeError(w, 500, "pre-restore backup failed: "+err.Error())
-		return
-	}
-	if err := s.accounts.RestoreSnapshot(snapshot); err != nil {
+	var checkpointErr error
+	if err := s.accounts.RestoreSnapshotWithCheckpoint(snapshot, func(current store.Snapshot) error {
+		_, checkpointErr = backup.Create(dir, current)
+		return checkpointErr
+	}); err != nil {
+		if checkpointErr != nil {
+			writeError(w, 500, "pre-restore backup failed: "+checkpointErr.Error())
+			return
+		}
 		if errors.Is(err, service.ErrRestoreRollbackUnconfirmed) {
 			s.sessions.Clear()
 			writeJSON(w, 502, map[string]any{"error": err.Error(), "loginRequired": true})
@@ -188,6 +201,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "loginRequired": true, "restartRecommended": true})
 }
 func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
+	if !s.acquireMaintenance(w) { return }
+	defer s.maintenanceMu.Unlock()
 	dir := s.backupDir()
 	if dir == "" {
 		writeError(w, 503, "backup directory is not configured")
@@ -331,8 +346,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 503, "Xray manager is not configured")
 			return
 		}
+		s.accounts.SettleBeforeActivation()
 		if err := s.manager.ApplyWithAPIPort(accounts, in.XrayAPIPort); err != nil {
-
 			writeError(w, 502, "Xray API port change failed: "+err.Error())
 			return
 		}
@@ -344,6 +359,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.ApplySettings(values, oldUsername, in.AdminUsername, newHash); err != nil {
 		if apiChanged {
+			s.accounts.SettleBeforeActivation()
 			if rollbackErr := s.manager.ApplyWithAPIPort(accounts, oldAPI); rollbackErr != nil {
 				writeError(w, 502, fmt.Sprintf("settings save failed: %v; Xray API port rollback also failed: %v", err, rollbackErr))
 				return

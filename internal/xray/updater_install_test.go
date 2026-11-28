@@ -123,3 +123,53 @@ func TestUpdaterPreservesExistingGeodata(t *testing.T) {
 		t.Fatalf("existing GeoData was overwritten")
 	}
 }
+
+func TestUpdaterSettlesBeforeReplacingLiveFiles(t *testing.T) {
+	srv := releaseServer(t, xrayReleaseArchive(t))
+	dir := t.TempDir()
+	// A benign service stub ensures all three transitions stay in this test.
+	systemctl := filepath.Join(dir, "systemctl")
+	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	bin := filepath.Join(dir, "xray")
+	geo := filepath.Join(dir, "geoip.dat")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'Xray 26.9.8'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geo, []byte("previous-rules"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	u := Updater{BinaryPath: bin, Service: "fixture.service", Client: srv.Client(), ReleasesURL: srv.URL}
+
+	check := func(wantVersion string) *int {
+		calls := 0
+		u.BeforeActivation = func() {
+			calls++
+			raw, err := os.ReadFile(geo)
+			if err != nil || string(raw) != "previous-rules" || binaryVersion(bin) != wantVersion {
+				t.Fatalf("settlement invoked after replacing live files: rules=%q binary=%q err=%v", raw, binaryVersion(bin), err)
+			}
+		}
+		return &calls
+	}
+	calls := check("26.9.8")
+	if _, err := u.Update(context.Background()); err != nil || *calls != 1 {
+		t.Fatalf("core update: calls=%d, err=%v", *calls, err)
+	}
+	if _, err := u.Update(context.Background()); err != nil || *calls != 1 {
+		t.Fatalf("no-op core update: calls=%d, err=%v", *calls, err)
+	}
+	calls = check("26.9.9")
+	if _, err := u.Rollback(); err != nil || *calls != 1 {
+		t.Fatalf("core rollback: calls=%d, err=%v", *calls, err)
+	}
+	calls = check("26.9.8")
+	if _, err := u.UpdateGeodata(context.Background()); err != nil || *calls != 1 {
+		t.Fatalf("GeoData update: calls=%d, err=%v", *calls, err)
+	}
+	if _, err := u.UpdateGeodata(context.Background()); err != nil || *calls != 1 {
+		t.Fatalf("no-op GeoData update: calls=%d, err=%v", *calls, err)
+	}
+}
