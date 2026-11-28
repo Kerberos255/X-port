@@ -47,6 +47,7 @@ func (s *Accounts) UpdateGlobalXrayConfig(raw string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.settleTrafficBestEffortLocked()
 	if err := applier.ApplyWithBase(accounts, merged); err != nil {
 		return nil, err
 	}

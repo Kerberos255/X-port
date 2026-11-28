@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -14,17 +16,97 @@ import (
 	"github.com/Kerberos255/X-port/internal/xray"
 )
 
-// ApplyTraffic persists Xray deltas, applies monthly per-account reset policy,
-// and enforces expiry/quota state. Monthly reset clears only the current-period
-// counters: AllTimeBytes intentionally remains lifetime traffic.
-func (s *Accounts) ApplyTraffic(stats map[string]xray.Traffic, now time.Time) error {
+// PollTraffic reads outside the account lock. A reset or a change to the
+// account/core mapping invalidates any sample that was already in flight.
+func (s *Accounts) PollTraffic(now time.Time, read func() (xray.TrafficSnapshot, error)) error {
+	s.trafficPollMu.Lock()
+	defer s.trafficPollMu.Unlock()
+	s.mu.Lock()
+	epoch := s.trafficEpoch
+	s.mu.Unlock()
+
+	sample, readErr := read()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	deltas := make([]store.TrafficDelta, 0, len(stats))
-	for tag, t := range stats {
-		deltas = append(deltas, store.TrafficDelta{Tag: tag, Up: t.Up, Down: t.Down})
+	if s.trafficEpoch != epoch {
+		return nil // Next poll can read the cumulative counters again safely.
 	}
-	if err := s.store.RecordTraffic(deltas, now); err != nil { return err }
+	if readErr != nil {
+		// Expiry and quota rollover still run if the counters are unavailable.
+		err := s.store.RecordTraffic(nil, now)
+		if err == nil {
+			err = s.enforceTrafficPolicy(now)
+		}
+		return errors.Join(fmt.Errorf("Xray stats unavailable: %w", readErr), err)
+	}
+	if err := s.persistTrafficSample(now, sample); err != nil {
+		return err
+	}
+	return s.enforceTrafficPolicy(now)
+}
+
+func (s *Accounts) persistTrafficSample(now time.Time, sample xray.TrafficSnapshot) error {
+	counters := make([]store.TrafficCounter, 0, len(sample.Counters))
+	for tag, t := range sample.Counters {
+		counters = append(counters, store.TrafficCounter{
+			TrafficDelta: store.TrafficDelta{Tag: tag, Up: t.Up, Down: t.Down},
+			UpSeen: t.UpSeen, DownSeen: t.DownSeen,
+		})
+	}
+	if err := s.store.RecordTrafficSnapshot(sample.Generation, counters, now); err != nil {
+		return fmt.Errorf("persist Xray counters: %w", err)
+	}
+	return nil
+}
+
+// settleTrafficLocked books use up to the operation boundary without applying
+// account policy mid-operation. Callers hold the account lock.
+func (s *Accounts) settleTrafficLocked(ctx context.Context) error {
+	s.trafficEpoch++
+	if s.readTraffic == nil {
+		return nil
+	}
+	sample, err := s.readTraffic(ctx)
+	if errors.Is(err, xray.ErrStatsListenerAbsent) {
+		return nil // A stopped core has no live counters left to settle.
+	}
+	if err != nil {
+		return fmt.Errorf("could not settle live Xray traffic: %w", err)
+	}
+	return s.persistTrafficSample(time.Now(), sample)
+}
+
+// SetTrafficPolicyGuard configures the maintenance gate before polling starts.
+func (s *Accounts) SetTrafficPolicyGuard(guard func() (func(), bool)) {
+	s.trafficPolicyGuard = guard
+}
+
+func (s *Accounts) settleTrafficBestEffortLocked() {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if err := s.settleTrafficLocked(ctx); err != nil {
+		log.Printf("Xray traffic settlement before maintenance: %v", err)
+	}
+}
+
+// SettleBeforeActivation is used after downloads and validation, while the
+// installed Xray binary and its old stats listener are both still available.
+func (s *Accounts) SettleBeforeActivation() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settleTrafficBestEffortLocked()
+}
+
+// RestartCore settles traffic before an explicit core restart. A collection
+// failure is reported separately; it must not prevent operator recovery.
+func (s *Accounts) RestartCore(ctx context.Context, restart func() error) (settlementErr, restartErr error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	settlementErr = s.settleTrafficLocked(ctx)
+	return settlementErr, restart()
+}
+
+func (s *Accounts) enforceTrafficPolicy(now time.Time) error {
 	current, err := s.store.Accounts(); if err != nil { return err }
 	next := copyAccounts(current)
 	dbChanged, configChanged := false, false
@@ -52,6 +134,13 @@ func (s *Accounts) ApplyTraffic(stats map[string]xray.Traffic, now time.Time) er
 		if changedThis { a.UpdatedAt = nowMS; dbChanged = true }
 	}
 	if !dbChanged && !configChanged { return nil }
+	if s.trafficPolicyGuard != nil {
+		release, ok := s.trafficPolicyGuard()
+		if !ok {
+			return nil
+		}
+		defer release()
+	}
 	return s.persistRuntimeState(current, next, configChanged)
 }
 
@@ -59,7 +148,18 @@ func (s *Accounts) ApplyTraffic(stats map[string]xray.Traffic, now time.Time) er
 // the quota counters for limited accounts. If X-port suspended the
 // account for quota, a manual reset restores it unless the account has expired.
 func (s *Accounts) ResetTraffic(id int64) error {
-	s.mu.Lock(); defer s.mu.Unlock()
+	return s.ResetTrafficContext(context.Background(), id)
+}
+
+func (s *Accounts) ResetTrafficContext(ctx context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.raw(id); err != nil {
+		return err
+	}
+	if err := s.settleTrafficLocked(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrTrafficSettlement, err)
+	}
 	current, err := s.store.Accounts(); if err != nil { return err }
 	idx := indexID(current,id); if idx < 0 { return errors.New("account not found") }
 	if current[idx].QuotaBytes == 0 {
@@ -74,14 +174,17 @@ func (s *Accounts) ResetTraffic(id int64) error {
 	return s.persistRuntimeState(current,next,configChanged)
 }
 
+var ErrTrafficSettlement = errors.New("traffic reset not performed")
+
+// ErrAccountRollbackUnconfirmed means Xray and SQLite may no longer agree.
+var ErrAccountRollbackUnconfirmed = errors.New("account rollback could not be confirmed")
+
 func (s *Accounts) persistRuntimeState(current, next []model.Account, configChanged bool) error {
 	if configChanged {
-		if s.applier == nil { return errors.New("Xray applier is not configured") }
-		if err := s.applier.Apply(next); err != nil { return fmt.Errorf("apply automatic account state: %w",err) }
+		return s.applyAndPersist(current, next)
 	}
 	if err := s.store.ReplaceAccounts(next); err != nil {
-		if configChanged { _ = s.applier.Apply(current) }
-		return fmt.Errorf("persist account state: %w",err)
+		return fmt.Errorf("persist account state: %w", err)
 	}
 	return nil
 }
@@ -95,8 +198,14 @@ type runtimeConfigApplier interface {
 }
 
 func (s *Accounts) RestoreSnapshot(snapshot store.Snapshot) error {
+	return s.RestoreSnapshotWithCheckpoint(snapshot, nil)
+}
+
+// The safety backup and the rollback both use the same settled pre-restore state.
+func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkpoint func(store.Snapshot) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.trafficEpoch++
 	if s.applier == nil {
 		return errors.New("Xray applier is not configured")
 	}
@@ -105,6 +214,7 @@ func (s *Accounts) RestoreSnapshot(snapshot store.Snapshot) error {
 	if err != nil {
 		return err
 	}
+	s.settleTrafficBestEffortLocked()
 	old, err := s.store.Snapshot()
 	if err != nil {
 		return err
@@ -120,6 +230,11 @@ func (s *Accounts) RestoreSnapshot(snapshot store.Snapshot) error {
 		}
 	}
 
+	if checkpoint != nil {
+		if err := checkpoint(old); err != nil {
+			return err
+		}
+	}
 	if err := s.store.ReplaceSnapshot(snapshot); err != nil {
 		return fmt.Errorf("restore database failed: %w", err)
 	}

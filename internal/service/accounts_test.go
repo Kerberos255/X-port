@@ -154,11 +154,6 @@ func TestUnchangedSaveAfterPanelUpgradeNeverAppliesXray(t *testing.T) {
 	if apply.calls != calls {t.Fatalf("unchanged account restarted Xray: %d -> %d",calls,apply.calls)}
 	after,err:=s.Raw(created.ID)
 	if err!=nil||after!=before {t.Fatalf("unchanged save touched persistent account: %+v",err)}
-	adv,err:=s.Advanced(created.ID)
-	if err!=nil{t.Fatal(err)}
-	_,err=s.UpdateAdvanced(created.ID,adv)
-	if err!=nil{t.Fatal(err)}
-	if apply.calls != calls {t.Fatal("unchanged advanced editor restarted Xray")}
 	expert,err:=s.Expert(created.ID)
 	if err!=nil{t.Fatal(err)}
 	_,err=s.UpdateExpert(created.ID,expert)

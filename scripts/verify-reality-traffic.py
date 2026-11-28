@@ -149,28 +149,51 @@ def verify(root, stack):
     path = f'accounts/{row["id"]}/traffic'
     history = api(path)
     assert len(history["months"]) == 12 and history["months"][0]["down"] == row["downBytes"], history
+    # The core survives a panel-only restart. The panel samples immediately
+    # on boot; the old cumulative values must not be recorded again.
+    stop_panel()
+    stop_panel = start_panel()
+    login()
+    time.sleep(1)
+    same_core, = api("accounts")["accounts"]
+    assert same_core["allTimeBytes"] == row["allTimeBytes"], same_core
+    assert api(path) == history, "panel-only restart counted the same Xray counters twice"
+
+    # Traffic accumulated since the last poll belongs to the usage before
+    # reset; clearing the quota must not discard that history or re-add it.
+    transfer()
     api(path + "/reset", {})
     after, = api("accounts")["accounts"]
     assert after["upBytes"] == after["downBytes"] == 0, after
-    assert after["allTimeBytes"] == row["allTimeBytes"], after
-    assert api(path) == history, "manual reset changed monthly history"
+    assert after["monthDownBytes"] >= row["monthDownBytes"] + len(PAYLOAD), after
+    history = api(path)
+    assert history["months"][0]["down"] == after["monthDownBytes"], history
 
     backup = api("backups", {})
+    # The global-config apply and the API port change must both settle bytes
+    # while they can still query the old core's socket.
+    transfer()
     revised_base = {**base, "dns": {"servers": ["9.9.9.9"]}}
     assert api("xray/config", {"config": revised_base}, "PUT")["config"]["dns"] == revised_base["dns"]
+
+    pre_port_change, = api("accounts")["accounts"]
+    assert pre_port_change["allTimeBytes"] >= after["allTimeBytes"] + len(PAYLOAD), pre_port_change
+    transfer()
 
     # Move StatsService to a second loopback port without restarting X-port.
     settings = api("settings")
     settings.pop("panelTLS", None)
     settings["xrayApiPort"] = next_api_port
     assert api("settings", settings, "PUT")["xrayApiApplied"]
+    settled, = api("accounts")["accounts"]
+    assert settled["allTimeBytes"] >= pre_port_change["allTimeBytes"] + len(PAYLOAD), settled
     stop_core()
     stop_core = start("xray-moved", XRAY, "run", "-config", str(config))
     wait_port(next_api_port)
     transfer()
-    row = until(lambda: sampled() if api("accounts")["accounts"][0]["monthDownBytes"] > after["monthDownBytes"] else False, seconds=17)
+    row = until(lambda: sampled() if api("accounts")["accounts"][0]["monthDownBytes"] > settled["monthDownBytes"] else False, seconds=17)
     assert row["upBytes"] > 0 and row["downBytes"] >= len(PAYLOAD), row
-    assert row["monthDownBytes"] == after["monthDownBytes"] + row["downBytes"], row
+    assert row["monthDownBytes"] - settled["monthDownBytes"] == row["downBytes"] - settled["downBytes"], row
     history = api(path)
 
     # Both processes restart; nothing can come from the former core's memory.

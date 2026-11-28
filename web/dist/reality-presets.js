@@ -14,14 +14,10 @@ function syncRealityPresetSelectionV1(){
   select.value=realityPresetsV1.find(p=>
     currentTarget===p.name+':443'&&currentNames===p.name)?.id||''
 }
-const renderExpertBeforeRealityPresets=renderExpertV3
-renderExpertV3=(...args)=>{
-  const markup=renderExpertBeforeRealityPresets(...args)
-  const template=document.createElement('template')
-  template.innerHTML=markup
-  const target=template.content.querySelector('#expert-reality-target')
-  const names=template.content.querySelector('#expert-reality-names')
-  if(!target||!names)return markup
+function insertRealityPreset(root){
+  const target=root.querySelector('#expert-reality-target')
+  const names=root.querySelector('#expert-reality-names')
+  if(!target||!names)return
   const field=document.createElement('label')
   field.className='reality-template-field full'
   field.textContent='伪装目标模板'
@@ -35,7 +31,6 @@ renderExpertV3=(...args)=>{
   select.value=initial?.id||''
   field.append(select)
   target.closest('label')?.before(field)
-  return template.innerHTML
 }
 document.addEventListener('change',e=>{
   if(e.target?.id!=='expert-reality-template')return

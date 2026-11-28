@@ -54,6 +54,15 @@ type Updater struct {
 	Client           *http.Client
 	ReleasesURL      string
 	LatestReleaseURL string
+	// BeforeActivation is called once, after staging and before modifying the
+	// live core or rules. It is not called for checks or no-op updates.
+	BeforeActivation func()
+}
+
+func (u *Updater) beforeActivation() {
+	if u.Service != "" && u.BeforeActivation != nil {
+		u.BeforeActivation()
+	}
 }
 
 func (u *Updater) Check(ctx context.Context) (UpdateInfo, ReleaseAsset, error) {
@@ -73,55 +82,106 @@ func (u *Updater) Check(ctx context.Context) (UpdateInfo, ReleaseAsset, error) {
 	}, asset, nil
 }
 
-func missingGeodata(assetDir string) []string {
-	missing := make([]string, 0, 2)
-	for _, name := range []string{"geoip.dat", "geosite.dat"} {
-		st, err := os.Stat(filepath.Join(assetDir, name))
-		if err != nil || st.Size() == 0 {
+var geodataNames = []string{"geoip.dat", "geosite.dat"}
+
+func missingGeodata(assetDir string) ([]string, error) {
+	var missing []string
+	for _, name := range geodataNames {
+		path := filepath.Join(assetDir, name)
+		st, err := os.Stat(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			missing = append(missing, name)
+		case err != nil:
+			return nil, fmt.Errorf("inspect %s: %w", path, err)
+		case !st.Mode().IsRegular():
+			return nil, fmt.Errorf("%s is not a regular file", path)
+		case st.Size() == 0:
 			missing = append(missing, name)
 		}
 	}
-	return missing
+	return missing, nil
 }
 
-func bootstrapMissingGeodata(candidateDir, assetDir string, names []string) ([]string, error) {
-	if len(names) == 0 {
-		return nil, nil
+// validationAssets exposes the same rules that will be present after the
+// update: preserve installed assets (including custom files), use the
+// verified archive only for missing or empty built-in GeoData.
+func validationAssets(dir, installed, bundled string, missing []string) error {
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return err
 	}
-	if err := os.MkdirAll(assetDir, 0755); err != nil {
-		return nil, err
+	entries, err := os.ReadDir(installed)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	created := make([]string, 0, len(names))
-	rollback := func() {
-		for _, path := range created {
-			_ = os.Remove(path)
+	fallback := make(map[string]bool, len(missing))
+	for _, name := range missing {
+		fallback[name] = true
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !fallback[name] {
+			if err := os.Symlink(filepath.Join(installed, name), filepath.Join(dir, name)); err != nil {
+				return err
+			}
 		}
 	}
-	for _, name := range names {
-		src := filepath.Join(candidateDir, name)
-		st, err := os.Stat(src)
-		if err != nil || st.Size() == 0 {
-			rollback()
-			return nil, fmt.Errorf("%s missing from Xray release", name)
+	for _, name := range missing {
+		if err := os.Symlink(filepath.Join(bundled, name), filepath.Join(dir, name)); err != nil {
+			return err
 		}
-		dst := filepath.Join(assetDir, name)
-		if err := copyFile(src, dst, 0644); err != nil {
-			rollback()
-			return nil, err
-		}
-		created = append(created, dst)
 	}
-	return created, nil
+	return nil
+}
+
+func validateCoreConfig(binary, config, assets string) error {
+	if config == "" {
+		return nil
+	}
+	if _, err := os.Stat(config); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "run", "-test", "-config", config)
+	env := cmd.Environ()
+	clean := env[:0]
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "XRAY_LOCATION_ASSET=") && !strings.HasPrefix(kv, "xray.location.asset=") {
+			clean = append(clean, kv)
+		}
+	}
+	cmd.Env = append(clean, "XRAY_LOCATION_ASSET="+assets)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
+	files, _, err := u.openMaintenance(true)
+	if err != nil {
+		return UpdateInfo{}, err
+	}
+	defer files.close()
 	info, asset, err := u.Check(ctx)
 	if err != nil {
 		return UpdateInfo{}, err
 	}
 
-	assetDir := filepath.Dir(u.BinaryPath)
-	missingGeo := missingGeodata(assetDir)
+	assetDir, err := filepath.Abs(filepath.Dir(u.BinaryPath))
+	if err != nil {
+		return UpdateInfo{}, err
+	}
+	missingGeo, err := missingGeodata(assetDir)
+	if err != nil {
+		return UpdateInfo{}, err
+	}
 	if !info.Available && len(missingGeo) == 0 {
 		return info, nil
 	}
@@ -183,66 +243,50 @@ func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
 		return UpdateInfo{}, fmt.Errorf("new Xray binary check failed: %v: %s", err, out)
 	}
 
-	// Validate an upgraded core before replacing it. The verified release archive
-	// is extracted as a complete candidate directory, so configs using GeoIP or
-	// GeoSite can resolve the candidate GeoData during this test as well.
+	for _, name := range missingGeo {
+		st, err := os.Stat(filepath.Join(candidateDir, name))
+		if err != nil || st.Size() == 0 {
+			return UpdateInfo{}, fmt.Errorf("%s missing from Xray release", name)
+		}
+	}
 	if info.Available && u.ConfigPath != "" {
-		if _, err := os.Stat(u.ConfigPath); err == nil {
-			if out, err := run(10*time.Second, candidate, "run", "-test", "-config", u.ConfigPath); err != nil {
-				return UpdateInfo{}, fmt.Errorf("new Xray rejected current config: %v: %s", err, out)
-			}
+		assets := filepath.Join(tmpDir, "validation-assets")
+		if err := validationAssets(assets, assetDir, candidateDir, missingGeo); err != nil {
+			return UpdateInfo{}, fmt.Errorf("stage Xray validation assets: %w", err)
+		}
+		if err := validateCoreConfig(candidate, u.ConfigPath, assets); err != nil {
+			return UpdateInfo{}, fmt.Errorf("new Xray rejected current config with installed rules: %w", err)
 		}
 	}
-
-	if err := os.MkdirAll(assetDir, 0755); err != nil {
+	if err := files.start(); err != nil {
 		return UpdateInfo{}, err
 	}
-
-	// Fresh installs need the GeoIP/GeoSite files shipped in the same verified
-	// archive. Existing non-empty GeoData is deliberately preserved so routine
-	// core updates do not silently change rule data.
-	createdGeo, err := bootstrapMissingGeodata(candidateDir, assetDir, missingGeo)
-	if err != nil {
-		return UpdateInfo{}, err
+	if info.Available {
+		u.beforeActivation()
 	}
-	rollbackBootstrappedGeo := func() {
-		for _, path := range createdGeo {
-			_ = os.Remove(path)
+	for _, name := range missingGeo {
+		if err := files.replace(filepath.Join(candidateDir, name), filepath.Join(assetDir, name), 0644); err != nil {
+			return UpdateInfo{}, files.recover(err, u.Service, false)
 		}
 	}
-
-	// If the installed core is already current, filling missing GeoData is the
-	// only required work.
-	if !info.Available {
-		info.Current = binaryVersion(u.BinaryPath)
-		return info, nil
-	}
-
-	backup := u.BinaryPath + ".previous"
-	hadOld := false
-	if _, err := os.Stat(u.BinaryPath); err == nil {
-		hadOld = true
-		_ = os.Remove(backup)
-		if err := os.Rename(u.BinaryPath, backup); err != nil {
-			rollbackBootstrappedGeo()
-			return UpdateInfo{}, err
+	if info.Available {
+		if err := files.replace(candidate, u.BinaryPath, 0755); err != nil {
+			return UpdateInfo{}, files.recover(err, u.Service, false)
 		}
-	}
-
-	installErr := copyFile(candidate, u.BinaryPath, 0755)
-	if installErr == nil && u.Service != "" {
-		installErr = restartAndVerify(u.Service)
-	}
-	if installErr != nil {
-		_ = os.Remove(u.BinaryPath)
-		rollbackBootstrappedGeo()
-		if hadOld {
-			_ = os.Rename(backup, u.BinaryPath)
-			if u.Service != "" {
-				_ = restartAndVerify(u.Service)
+		if u.Service != "" {
+			if err := restartAndVerify(u.Service); err != nil {
+				if files.backupFor(u.BinaryPath) == "" {
+					return UpdateInfo{}, files.recover(fmt.Errorf("Xray start failed; no previous core is available: %w", err), u.Service, false)
+				}
+				return UpdateInfo{}, files.recover(fmt.Errorf("Xray update failed: %w", err), u.Service, true)
 			}
 		}
-		return UpdateInfo{}, fmt.Errorf("Xray update failed and was rolled back: %w", installErr)
+		if err := files.keepPrevious(u.BinaryPath); err != nil {
+			return UpdateInfo{}, files.recover(fmt.Errorf("save previous Xray binary: %w", err), u.Service, u.Service != "")
+		}
+	}
+	if err := files.finish(); err != nil {
+		return UpdateInfo{}, fmt.Errorf("Xray maintenance commit not confirmed: %w", err)
 	}
 	info.Current = binaryVersion(u.BinaryPath)
 	info.Available = false
@@ -392,27 +436,32 @@ func extractSelected(zipPath, dest string) error {
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
+	return copyFileIn(src, dst, mode, filepath.Dir(dst))
+}
+
+func copyFileIn(src, dst string, mode os.FileMode, stageDir string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	out, err := os.CreateTemp(stageDir, ".xport-install-")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(out.Name())
 	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Chmod(mode)
+	}
+	if err == nil {
+		err = out.Sync()
+	}
 	closeErr := out.Close()
-	if err != nil {
-		_ = os.Remove(tmp)
+	if err := errors.Join(err, closeErr); err != nil {
 		return err
 	}
-	if closeErr != nil {
-		_ = os.Remove(tmp)
-		return closeErr
-	}
-	return os.Rename(tmp, dst)
+	return os.Rename(out.Name(), dst)
 }
 
 func binaryVersion(path string) string {

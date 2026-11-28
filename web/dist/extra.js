@@ -279,14 +279,16 @@ async function updateXport(){
    title:'正在更新 X-port',detail:'下载、校验、安装并等待新版管理面板启动',
    failureAck:true,
    perform:async()=>{
+    const bytes=globalThis.crypto?.getRandomValues?.(new Uint8Array(16))
+    const operationId=bytes?Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''):''
     let response
-    try{response=await api('/api/xport/update',{method:'POST',body:'{}'})}
+    try{response=await api('/api/xport/update',{method:'POST',body:JSON.stringify({operationId})})}
     catch(err){
      if(!isTransientNetworkErrorV3(err))throw err
      // The binary may have been staged even though the HTTP response was
      // interrupted by the server restart. Verify only; do not submit again.
      XportOperation.setStage('连接暂时中断，正在等待目标版本启动并恢复连接…')
-     await window.XportVersionMonitor.waitFor(xportSelfUpdate.latest,{mode:'update'})
+     await window.XportVersionMonitor.waitFor(xportSelfUpdate.latest,{mode:'update',operationId})
      return {scheduled:true,recovered:true}
     }
     const info=response?.update||response
@@ -296,7 +298,7 @@ async function updateXport(){
      throw uncertainMutationV3('服务器未明确确认安排更新或已经是最新版本，请核对状态，不要重复提交')
     if(response.scheduled){
      if(!info?.latest)throw new Error('无法识别本次更新的目标版本，请核对面板状态')
-     await window.XportVersionMonitor.waitFor(info.latest,{mode:'update'})
+     await window.XportVersionMonitor.waitFor(info.latest,{mode:'update',operationId:response.operationId||'',requireOutcome:Boolean(response.operationId)})
     }
     return response
    }
@@ -326,30 +328,8 @@ function initThemeControl(){
  foot.innerHTML=`<button id="theme-toggle" class="theme-toggle" type="button"><span class="theme-icon">☀</span><span class="theme-label">白天模式</span></button><div class="node-badge"><span class="pulse-dot"></span><span>PRIVATE NODE</span></div>`
  $('#theme-toggle').onclick=()=>applyTheme(document.documentElement.dataset.theme==='light'?'dark':'light')
  applyTheme(localStorage.getItem(xportThemeKey)||'dark')
-}
-
-async function enhanceAccountEditor(a){
- const form=$('#account-form');if(!form)return
- const protocol=$('#protocol-select')?.closest('label')
- if(protocol){protocol.classList.add('protocol-first','full');form.prepend(protocol);if(a?.id&&!protocol.querySelector('.field-hint'))protocol.insertAdjacentHTML('beforeend','<small class="field-hint">创建后不可修改</small>')}
- const proto=$('#proto-fields');if(!proto||$('#account-advanced'))return
- const details=document.createElement('details');details.id='account-advanced';details.className='advanced account-advanced full'
- details.innerHTML=`<summary><span>高级</span><small>Fallbacks · PROXY Protocol · HTTP 伪装</small></summary><div class="advanced-loading muted tiny">${a?.id?'正在读取高级配置…':'创建账号后可配置高级选项。'}</div>`
- proto.insertAdjacentElement('afterend',details)
- if(!a?.id)return
- try{
-  const d=await api(`/api/accounts/${a.id}/advanced`)
-  const fallback=d.supportsFallbacks?`<label class="full advanced-fallbacks">Fallbacks JSON<textarea id="advanced-fallbacks" spellcheck="false" placeholder='[{"dest":80}]'>${esc(d.fallbacksJson||'[]')}</textarea><small class="field-hint">仅 VLESS/Trojan + TCP/RAW + TLS 生效</small></label>`:''
-  const httpHeader=d.supportsHttpHeader?`<label class="full advanced-http-header">HTTP 伪装 Header JSON<textarea id="advanced-http-header" spellcheck="false" placeholder='{"type":"http","request":{},"response":{}}'>${esc(d.httpHeaderJson||'')}</textarea><small class="field-hint">留空表示不使用；TCP/RAW 客户端需保持一致</small></label>`:''
-  details.innerHTML=`<summary><span>高级</span><small>Fallbacks · PROXY Protocol · HTTP 伪装</small></summary><div class="advanced-body"><span class="checkline advanced-proxy"><input id="advanced-proxy" type="checkbox" ${d.acceptProxyProtocol?'checked':''} aria-label="接收 PROXY Protocol">接收 PROXY Protocol</span>${fallback}${httpHeader}<p class="muted tiny full">未列出的迁移参数继续原样保留；以后新增的 Xray 高级项也放在这里。</p><div class="advanced-actions full"><button id="save-advanced" type="button" class="btn ghost">保存高级设置</button></div></div>`
-  $('#save-advanced').onclick=async()=>{
-   const b=$('#save-advanced');b.disabled=true;b.textContent='应用中…'
-   try{
-    await api(`/api/accounts/${a.id}/advanced`,{method:'PUT',body:JSON.stringify({acceptProxyProtocol:$('#advanced-proxy')?.checked||false,fallbacksJson:$('#advanced-fallbacks')?.value||'',httpHeaderJson:$('#advanced-http-header')?.value||''})})
-    toast('高级设置已应用');b.textContent='已保存';setTimeout(()=>{if(b.isConnected){b.disabled=false;b.textContent='保存高级设置'}},900)
-   }catch(e){toast(e.message,true);b.disabled=false;b.textContent='保存高级设置'}
-  }
- }catch(e){details.innerHTML=`<summary><span>高级</span></summary><p class="error tiny">${esc(e.message)}</p>`}
+ const button=$('#theme-toggle')
+ button.setAttribute('aria-label',button.title||'切换白天/夜间模式')
 }
 
 function bindAdvancedControls(){
@@ -357,7 +337,6 @@ function bindAdvancedControls(){
  $('#xray-page-check').onclick=()=>checkUpdate(true)
  $('#xray-page-do-update').onclick=updateXray
  $('#xray-page-rollback').onclick=rollbackXray
- const baseOpen=openAccountModal;openAccountModal=async function(a=null){await baseOpen(a);await enhanceAccountEditor(a)}
  $('#export-accounts')?.addEventListener('click',exportAccounts)
  $('#check-geodata')?.addEventListener('click',()=>checkGeodata(true))
  $('#update-geodata')?.addEventListener('click',updateGeodata)

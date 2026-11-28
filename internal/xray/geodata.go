@@ -33,6 +33,11 @@ func (u *Updater) CheckGeodata(ctx context.Context) (GeodataInfo, ReleaseAsset, 
 }
 
 func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
+	files, _, err := u.openMaintenance(true)
+	if err != nil {
+		return GeodataInfo{}, err
+	}
+	defer files.close()
 	info, asset, err := u.CheckGeodata(ctx)
 	if err != nil {
 		return GeodataInfo{}, err
@@ -59,69 +64,37 @@ func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
 	if err := extractSelected(zipPath, candidateDir); err != nil {
 		return GeodataInfo{}, err
 	}
-	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+	for _, name := range geodataNames {
 		if st, err := os.Stat(filepath.Join(candidateDir, name)); err != nil || st.Size() == 0 {
 			return GeodataInfo{}, fmt.Errorf("%s missing from Xray release", name)
 		}
 	}
 
-	assetDir := filepath.Dir(u.BinaryPath)
-	if err := os.MkdirAll(assetDir, 0755); err != nil {
+	assetDir := files.assetDir
+	// Prepare the version marker before switching any live assets.
+	marker := filepath.Join(tmpDir, "geodata-version")
+	if err := os.WriteFile(marker, []byte(info.Latest+"\n"), 0644); err != nil {
 		return GeodataInfo{}, err
 	}
-	type oldFile struct {
-		name   string
-		hadOld bool
+	u.beforeActivation()
+	if err := files.start(); err != nil {
+		return GeodataInfo{}, err
 	}
-	old := make([]oldFile, 0, 2)
-	rollback := func() {
-		for _, f := range old {
-			dst := filepath.Join(assetDir, f.name)
-			bak := dst + ".previous"
-			_ = os.Remove(dst)
-			if f.hadOld {
-				_ = os.Rename(bak, dst)
-			}
-		}
-		if u.Service != "" {
-			_ = restartAndVerify(u.Service)
-		}
-	}
-	for _, name := range []string{"geoip.dat", "geosite.dat"} {
-		dst := filepath.Join(assetDir, name)
-		bak := dst + ".previous"
-		hadOld := false
-		if _, err := os.Stat(dst); err == nil {
-			hadOld = true
-			_ = os.Remove(bak)
-			if err := os.Rename(dst, bak); err != nil {
-				rollback()
-				return GeodataInfo{}, err
-			}
-		}
-		old = append(old, oldFile{name: name, hadOld: hadOld})
-		if err := copyFile(filepath.Join(candidateDir, name), dst, 0644); err != nil {
-			rollback()
-			return GeodataInfo{}, err
+	for _, name := range geodataNames {
+		if err := files.replace(filepath.Join(candidateDir, name), filepath.Join(assetDir, name), 0644); err != nil {
+			return GeodataInfo{}, files.recover(err, u.Service, false)
 		}
 	}
 	if u.Service != "" {
 		if err := restartAndVerify(u.Service); err != nil {
-			rollback()
-			return GeodataInfo{}, fmt.Errorf("GeoData update failed and was rolled back: %w", err)
+			return GeodataInfo{}, files.recover(fmt.Errorf("GeoData update failed: %w", err), u.Service, true)
 		}
 	}
-	markerTmp := u.geodataMarker() + ".new"
-	if err := os.WriteFile(markerTmp, []byte(info.Latest+"\n"), 0644); err != nil {
-		rollback()
-		return GeodataInfo{}, err
+	if err := files.replace(marker, u.geodataMarker(), 0644); err != nil {
+		return GeodataInfo{}, files.recover(err, u.Service, u.Service != "")
 	}
-	if err := os.Rename(markerTmp, u.geodataMarker()); err != nil {
-		rollback()
-		return GeodataInfo{}, err
-	}
-	for _, f := range old {
-		_ = os.Remove(filepath.Join(assetDir, f.name) + ".previous")
+	if err := files.finish(); err != nil {
+		return GeodataInfo{}, fmt.Errorf("Xray maintenance commit not confirmed: %w", err)
 	}
 	info.Current = info.Latest
 	info.Available = false

@@ -3,8 +3,6 @@ package xray
 import (
 	"errors"
 	"fmt"
-	"os"
-	"time"
 )
 
 type RollbackInfo struct {
@@ -25,44 +23,36 @@ func (u *Updater) CheckRollback() RollbackInfo {
 // On success the former current core becomes .previous, so the operation can be
 // reversed again if needed.
 func (u *Updater) Rollback() (RollbackInfo, error) {
+	files, _, err := u.openMaintenance(true)
+	if err != nil {
+		return RollbackInfo{}, err
+	}
+	defer files.close()
 	info := u.CheckRollback()
 	if !info.Available {
 		return info, errors.New("no previous Xray version is available")
 	}
 	previousPath := u.BinaryPath + ".previous"
-	if u.ConfigPath != "" {
-		if _, err := os.Stat(u.ConfigPath); err == nil {
-			if out, err := run(10*time.Second, previousPath, "run", "-test", "-config", u.ConfigPath); err != nil {
-				return info, fmt.Errorf("previous Xray rejected current config: %v: %s", err, out)
-			}
-		}
+	if err := validateCoreConfig(previousPath, u.ConfigPath, files.assetDir); err != nil {
+		return info, fmt.Errorf("previous Xray rejected current config with installed rules: %w", err)
 	}
-
-	currentTmp := u.BinaryPath + ".rollback-current"
-	_ = os.Remove(currentTmp)
-	if err := os.Rename(u.BinaryPath, currentTmp); err != nil {
+	u.beforeActivation()
+	if err := files.start(); err != nil {
 		return info, err
 	}
-	restoreCurrent := func() {
-		_ = os.Remove(u.BinaryPath)
-		_ = os.Rename(currentTmp, u.BinaryPath)
-		if u.Service != "" {
-			_ = restartAndVerify(u.Service)
-		}
-	}
-	if err := os.Rename(previousPath, u.BinaryPath); err != nil {
-		restoreCurrent()
-		return info, err
+	if err := files.replace(previousPath, u.BinaryPath, 0755); err != nil {
+		return info, files.recover(err, u.Service, false)
 	}
 	if u.Service != "" {
 		if err := restartAndVerify(u.Service); err != nil {
-			_ = os.Rename(u.BinaryPath, previousPath)
-			restoreCurrent()
-			return info, fmt.Errorf("Xray rollback failed; current version was restored: %w", err)
+			return info, files.recover(fmt.Errorf("Xray rollback failed: %w", err), u.Service, true)
 		}
 	}
-	if err := os.Rename(currentTmp, previousPath); err != nil {
-		return u.CheckRollback(), fmt.Errorf("rollback succeeded but could not preserve the replaced core as previous: %w", err)
+	if err := files.keepPrevious(u.BinaryPath); err != nil {
+		return info, files.recover(fmt.Errorf("save replaced Xray binary: %w", err), u.Service, u.Service != "")
+	}
+	if err := files.finish(); err != nil {
+		return info, fmt.Errorf("Xray maintenance commit not confirmed: %w", err)
 	}
 	return u.CheckRollback(), nil
 }

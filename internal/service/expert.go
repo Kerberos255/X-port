@@ -272,7 +272,7 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 	a.StreamSettingsJSON = string(streamJSON)
 	a.UpdatedAt = time.Now().UnixMilli()
 	if accountStateEqual(old[idx], *a) { return expertView(old[idx]) }
-	if err := s.applyAndPersist(old, next); err != nil {
+	if err := s.applyAccountChange(old, next); err != nil {
 		return ExpertConfig{}, err
 	}
 	saved, err := s.raw(id)
@@ -370,11 +370,11 @@ func expertView(a model.Account) (ExpertConfig, error) {
 
 func expertMaps(a model.Account) (map[string]any, map[string]any, error) {
 	settings := map[string]any{}
-	if err := json.Unmarshal([]byte(defaultAdvancedJSON(a.SettingsJSON)), &settings); err != nil {
+	if err := json.Unmarshal([]byte(defaultConfigJSON(a.SettingsJSON)), &settings); err != nil {
 		return nil, nil, fmt.Errorf("invalid account settings JSON: %w", err)
 	}
 	stream := map[string]any{}
-	if err := json.Unmarshal([]byte(defaultAdvancedJSON(a.StreamSettingsJSON)), &stream); err != nil {
+	if err := json.Unmarshal([]byte(defaultConfigJSON(a.StreamSettingsJSON)), &stream); err != nil {
 		return nil, nil, fmt.Errorf("invalid stream settings JSON: %w", err)
 	}
 	return settings, stream, nil
@@ -625,4 +625,11 @@ func expertInputUnchanged(existing, submitted ExpertConfig) bool {
 	if strings.TrimSpace(submitted.RealityPrivateKey) == "" { submitted.RealityPrivateKey = existing.RealityPrivateKey }
 	if len(submitted.RealityShortIDs) == 0 { submitted.RealityShortIDs = existing.RealityShortIDs }
 	return reflect.DeepEqual(existing, submitted)
+}
+
+func defaultConfigJSON(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return `{}`
+	}
+	return v
 }

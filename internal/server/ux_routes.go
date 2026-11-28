@@ -14,8 +14,6 @@ func (s *Server) registerUXRoutes(mux *http.ServeMux) {
 	register("PATCH /api/accounts/{id}/enabled", s.setAccountEnabled)
 	register("GET /api/accounts/online", s.accountOnlineConnections)
 	register("GET /api/accounts/port-suggestion", s.suggestAccountPort)
-	register("GET /api/accounts/{id}/advanced", s.getAccountAdvanced)
-	register("PUT /api/accounts/{id}/advanced", s.updateAccountAdvanced)
 	register("GET /api/accounts/{id}/expert", s.getAccountExpert)
 	register("PUT /api/accounts/{id}/expert", s.updateAccountExpert)
 	register("GET /api/xray/config", s.getXrayGlobalConfig)
@@ -75,40 +73,6 @@ func (s *Server) suggestAccountPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int{"port": port, "min": minPort, "max": maxPort})
-}
-
-func (s *Server) getAccountAdvanced(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r)
-	if err != nil {
-		writeError(w, 400, "invalid account id")
-		return
-	}
-	view, err := s.accounts.Advanced(id)
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	writeJSON(w, 200, view)
-}
-
-func (s *Server) updateAccountAdvanced(w http.ResponseWriter, r *http.Request) {
-	if !s.acquireMaintenance(w) { return }
-	defer s.maintenanceMu.Unlock()
-	id, err := pathID(r)
-	if err != nil {
-		writeError(w, 400, "invalid account id")
-		return
-	}
-	var req service.AdvancedConfig
-	if decodeJSON(w, r, &req) != nil {
-		return
-	}
-	view, err := s.accounts.UpdateAdvanced(id, req)
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	writeJSON(w, 200, view)
 }
 
 func (s *Server) getAccountExpert(w http.ResponseWriter, r *http.Request) {
