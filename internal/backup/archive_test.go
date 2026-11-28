@@ -1,0 +1,82 @@
+package backup
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Kerberos255/X-port/internal/model"
+	"github.com/Kerberos255/X-port/internal/store"
+)
+
+func TestBackupRoundTripPreservesRuntimeAndQuotaCycle(t *testing.T) {
+	dir := t.TempDir()
+	account := model.Account{
+		ID: 4, Name: "test", Enabled: true, Port: 12345, Tag: "test", Protocol: "vless",
+		SettingsJSON:       `{"clients":[{"id":"fixture-only"}]}`,
+		StreamSettingsJSON: `{"network":"raw","security":"reality","realitySettings":{"shortIds":["abcd"]}}`,
+		SniffingJSON:       `{"enabled":true}`,
+		LastMonthlyReset:   "2026-11", TrafficKey: "stable-key",
+	}
+	snapshot := store.Snapshot{Version: 1, CreatedAt: 123, Accounts: []model.Account{account},
+		Admins:         []model.Admin{{Username: "admin", PasswordHash: "fixture-only"}},
+		Settings:       map[string]string{"xray_api_port": "10086"},
+		MonthlyTraffic: []store.MonthlyTraffic{{AccountKey: "stable-key", Month: "2026-11", Up: 32, DisplayBaseUp: 7}},
+	}
+	plain, err := json.Marshal(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "fixture-only") || strings.Contains(string(plain), "lastMonthlyReset") {
+		t.Fatal("ordinary account serialization exposes backup-only fields")
+	}
+	info, err := Create(dir, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir, info.Name)
+	if err != nil || !reflect.DeepEqual(got, snapshot) {
+		t.Fatalf("snapshot did not round-trip: %v", err)
+	}
+	mode, err := os.Stat(filepath.Join(dir, info.Name))
+	if err != nil || mode.Mode().Perm() != 0600 {
+		t.Fatalf("backup permissions are not private: %v", err)
+	}
+}
+
+func TestLegacyBackupWithMissingRuntimeSettingsIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	for _, hasAccounts := range []bool{true, false} {
+		name := "legacy.json.gz"
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := gzip.NewWriter(file)
+		snapshot := store.Snapshot{Version: 1, Admins: []model.Admin{{Username: "admin", PasswordHash: "fixture-only"}}}
+		if hasAccounts {
+			snapshot.Accounts = []model.Account{{ID: 1, Name: "old account", Port: 12345, Enabled: true, SettingsJSON: "{}"}}
+		}
+		if err := json.NewEncoder(out).Encode(map[string]any{"format": "xport-backup-v1", "snapshot": snapshot}); err != nil {
+			t.Fatal(err)
+		}
+		if err := out.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err = Load(dir, name)
+		if hasAccounts {
+			if err == nil || !strings.Contains(err.Error(), "missing raw Xray account settings") {
+				t.Fatalf("incomplete legacy backup accepted: %v", err)
+			}
+		} else if err != nil {
+			t.Fatalf("account-free legacy backup should remain readable: %v", err)
+		}
+	}
+}

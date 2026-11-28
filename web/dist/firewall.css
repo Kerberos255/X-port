@@ -400,3 +400,19 @@ html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
 @media(min-width:701px) and (max-width:1210px){
  #page-firewall .fw-scroll-hint{display:block}
 }
+
+/* Compact rule summary without changing available filters or write protections. */
+#page-firewall .fw-engine{gap:10px 22px;justify-content:flex-start;padding:0 16px;margin:0 0 12px}
+#page-firewall .fw-flag{margin-left:3px}
+#page-firewall .fw-stats{gap:0;padding:0;border-radius:13px}
+#page-firewall .fw-stat{padding:12px 16px;min-width:0}
+#page-firewall .fw-stat+.fw-stat{border-inline-start:1px solid var(--line)}
+#page-firewall .fw-preview-banner{padding:7px 11px;font-size:11.5px}
+@media(max-width:850px){
+ #page-firewall .fw-stat:nth-child(3){border-inline-start:0}
+ #page-firewall .fw-stat:nth-child(n+3){border-top:1px solid var(--line)}
+}
+
+html[data-theme="light"] #page-firewall .fw-flag{color:#176d62;background:#edf8f6;border-color:#c4e2de}
+#page-firewall .fw-source{white-space:normal;overflow-wrap:normal;padding-inline:5px}
+@media(max-width:700px){#page-firewall .fw-stat{padding:10px 12px}}

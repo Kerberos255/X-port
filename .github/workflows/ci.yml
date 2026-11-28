@@ -109,6 +109,7 @@ jobs:
           done
           echo '127.0.0.1 xport-loopback-ci.test' | sudo tee -a /etc/hosts >/dev/null
           XPORT_INTEGRATION_XRAY="$RUNNER_TEMP/xport-test-xray" go test ./internal/xray -run '^TestManagementAPIBoundaryWithRealXray$' -count=1 -timeout=90s -v
+          XPORT_INTEGRATION_XRAY="$RUNNER_TEMP/xport-test-xray" go test ./internal/service -run '^TestRestoreRuntimeWithRealXray$' -count=1 -timeout=90s -v
           python3 scripts/verify-reality-traffic.py /tmp/xport "$RUNNER_TEMP/xport-test-xray"
 
       - name: Firewall WebUI Linux systemd deployment (old unit sandbox)

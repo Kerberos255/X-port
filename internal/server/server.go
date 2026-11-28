@@ -124,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/backups/{name}", s.require(http.HandlerFunc(s.deleteBackup)))
 	mux.Handle("GET /api/settings", s.require(http.HandlerFunc(s.getSettings)))
 	mux.Handle("PUT /api/settings", s.require(http.HandlerFunc(s.updateSettings)))
+	mux.Handle("PUT /api/settings/credentials", s.require(http.HandlerFunc(s.updateCredentials)))
 	s.registerExtraRoutes(mux)
 	if s.static != nil {
 		files := http.FileServerFS(s.static)

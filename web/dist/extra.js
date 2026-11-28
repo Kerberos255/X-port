@@ -13,20 +13,6 @@ function applyTheme(theme){
 }
 applyTheme(localStorage.getItem(xportThemeKey)||'dark')
 
-async function loadSettings(){
- try{
-  const d=await api('/api/settings'),f=$('#settings-form')
-  for(const [k,v] of Object.entries(d)){const el=f.elements.namedItem(k);if(el)el.value=v??''}
-  f.elements.currentPassword.value='';f.elements.newPassword.value=''
- }catch(e){toast(e.message,true)}
-}
-
-async function saveSettings(e){
- e.preventDefault();const f=e.currentTarget
- const body={panelListen:formValue(f,'panelListen'),panelBasePath:formValue(f,'panelBasePath'),panelDomain:formValue(f,'panelDomain'),panelCertFile:formValue(f,'panelCertFile'),panelKeyFile:formValue(f,'panelKeyFile'),xrayApiPort:Number(formValue(f,'xrayApiPort')),portMin:Number(formValue(f,'portMin')),portMax:Number(formValue(f,'portMax')),defaultRealitySni:formValue(f,'defaultRealitySni'),defaultRealityDest:formValue(f,'defaultRealityDest'),adminUsername:formValue(f,'adminUsername'),currentPassword:formValue(f,'currentPassword'),newPassword:formValue(f,'newPassword')}
- try{const d=await api('/api/settings',{method:'PUT',body:JSON.stringify(body)});f.elements.currentPassword.value='';f.elements.newPassword.value='';await loadSettings();toast(d.restartRequired?'设置已保存；重启 X-port 后生效':'设置已保存')}catch(x){toast(x.message,true)}
-}
-
 async function exportAccounts(){
  let host
  try{
@@ -42,32 +28,6 @@ async function exportAccounts(){
  location.href='/api/accounts/export?host='+encodeURIComponent(host.trim())
 }
 
-function renderAccounts(){
- const arr=state.accounts,list=$('#accounts-list')
- const up=arr.reduce((n,a)=>n+Number(a.upBytes||0),0),down=arr.reduce((n,a)=>n+Number(a.downBytes||0),0),all=arr.reduce((n,a)=>n+Number(a.allTimeBytes||0),0)
- $('#sum-total').textContent=arr.length
- $('#sum-active').textContent=arr.filter(a=>a.enabled).length
- $('#sum-traffic').textContent=`↑ ${fmtBytes(up)} · ↓ ${fmtBytes(down)}`
- $('#sum-monthly').textContent=fmtBytes(all)
- if(!arr.length){list.innerHTML='<div class="empty"><b>还没有账号</b><span>新增账号，或通过迁移脚本导入 X-Panel / 3x-ui。</span></div>';return}
- list.innerHTML=arr.map(a=>{
-  const used=Number(a.upBytes||0)+Number(a.downBytes||0),quota=Number(a.quotaBytes||0),pct=quota?Math.min(100,Math.round(used/quota*100)):0,editable=Boolean(a.editable)
-  const toggleTitle=a.enabled?'停用账号':a.disabledReason==='quota'?'额度已用完':a.disabledReason==='expiry'?'账号已到期':'启用账号'
-  return `<article class="account-row" data-id="${a.id}"><div class="account-name"><i class="state ${a.enabled?'on':''}"></i><div><b>${esc(a.name)}</b><small>${esc(reasonText(a))} · ID ${a.id}</small></div></div><div class="enable-cell"><button class="account-toggle ${a.enabled?'on':''}" data-act="toggle" role="switch" aria-checked="${a.enabled?'true':'false'}" title="${esc(toggleTitle)}"><i></i></button></div><div class="port-cell"><span class="tag">:${a.port}</span></div><div class="protocol-cell hide-mid"><span class="tag">${esc(String(a.protocol||'').toUpperCase())}${a.security?` · ${esc(String(a.security).toUpperCase())}`:''}</span></div><div class="usage-cell hide-mid"><small>本期 ${quota?`/ ${fmtBytes(quota)}`:'· 不限'}</small><b>${fmtBytes(used)}</b><div class="mini-bar"><i style="width:${pct}%"></i></div></div><div class="hide-mid"><small class="muted tiny">${a.expiryTime?new Date(a.expiryTime).toLocaleDateString():'永久'}</small></div><div class="row-actions"><button class="icon-btn" data-act="edit" title="编辑">✎</button><button class="icon-btn" data-act="clone" title="克隆" ${editable?'':'disabled'}>⧉</button><button class="icon-btn" data-act="share" title="分享" ${editable?'':'disabled'}>⌁</button><button class="icon-btn" data-act="reset" title="重置本期流量">↺</button><button class="icon-btn danger-icon" data-act="delete" title="删除">×</button></div></article>`
- }).join('')
- $$('.account-row').forEach(row=>row.onclick=e=>{
-  const b=e.target.closest('button[data-act]');if(!b||b.disabled)return
-  const id=Number(row.dataset.id),a=state.accounts.find(x=>x.id===id)
-  if(b.dataset.act==='toggle'){void toggleAccount(id,!a.enabled,b);return}
-  ;({edit:()=>openAccountModal(a),clone:()=>openCloneModal(id),delete:()=>deleteAccount(id),share:()=>openShareModal(id),reset:()=>resetTraffic(id)})[b.dataset.act]?.()
- })
-}
-
-async function toggleAccount(id,enabled,button){
- button.disabled=true
- try{await api(`/api/accounts/${id}/enabled`,{method:'PATCH',body:JSON.stringify({enabled})});await loadAccounts();await loadOverview();toast(enabled?'账号已启用':'账号已停用')}catch(e){toast(e.message,true);button.disabled=false}
-}
-
 async function checkGeodata(manual=false){
  const cur=$('#geodata-current'),latest=$('#geodata-latest'),stateEl=$('#geodata-state'),btn=$('#update-geodata')
  if(!cur||!latest||!stateEl||!btn)return
@@ -75,7 +35,7 @@ async function checkGeodata(manual=false){
  try{
   const d=await api('/api/xray/geodata');xportGeodata=d
   cur.textContent=d.current||'未由 X-port 管理';latest.textContent=d.latest||'—'
-  stateEl.className=`status ${d.available?'':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
+  stateEl.className=`status ${d.available?'update-available':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
   btn.disabled=!d.available;btn.textContent=d.available?'更新 GeoData':'已是最新'
   if(manual)toast(d.available?'发现 GeoData 更新':'GeoData 已是最新')
  }catch(e){xportGeodata=null;latest.textContent='检查失败';stateEl.className='status bad';stateEl.innerHTML='<i></i>检查失败';if(manual)toast(e.message,true)}
@@ -108,33 +68,19 @@ async function updateGeodata(){
  finally{if(b){b.disabled=!xportGeodata?.available;b.textContent=xportGeodata?.available?'更新 GeoData':'已是最新'}}
 }
 
-function buildXrayUpdatePanel(){
- const panels=$$('#page-xray .two-col .panel'),panel=panels[1];if(!panel||$('#xray-page-update-state'))return
- panel.innerHTML=`<div class="panel-head"><div><span class="kicker">UPDATE CHANNEL</span><h2>官方 Release</h2></div><span id="xray-page-update-state" class="status"><i></i>检查中</span></div><div class="version-line"><div><small>当前版本</small><b id="xray-page-update-current">—</b></div><div><small>官方最新</small><b id="xray-page-update-latest">—</b></div></div><p id="xray-page-update-note" class="muted tiny" hidden></p><div class="button-row"><button id="xray-page-check" class="btn ghost">重新检查</button><button id="xray-page-do-update" class="btn primary" disabled>更新 Xray</button><button id="xray-page-rollback" class="btn ghost" disabled>暂无上一版</button></div>`
- $('#xray-page-check').onclick=()=>checkUpdate(true)
- $('#xray-page-do-update').onclick=updateXray
- $('#xray-page-rollback').onclick=rollbackXray
-}
-
 function renderXrayUpdateState(d,error=''){
- buildXrayUpdatePanel()
  const stateEl=$('#xray-page-update-state'),cur=$('#xray-page-update-current'),latest=$('#xray-page-update-latest'),note=$('#xray-page-update-note'),btn=$('#xray-page-do-update')
  if(!stateEl||!cur||!latest||!note||!btn)return
  if(error){stateEl.className='status bad';stateEl.innerHTML='<i></i>检查失败';latest.textContent='—';note.textContent=error;note.hidden=false;btn.disabled=true;btn.textContent='更新 Xray';return}
- if(!d){stateEl.className='status';stateEl.innerHTML='<i></i>检查中';note.textContent='';note.hidden=true;return}
+ if(!d){btn.disabled=true;btn.textContent='更新 Xray';stateEl.className='status';stateEl.innerHTML='<i></i>检查中';note.textContent='';note.hidden=true;return}
  cur.textContent=d.current?`v${String(d.current).replace(/^v/,'')}`:'未安装'
  latest.textContent=d.latest?`v${String(d.latest).replace(/^v/,'')}`:'—'
- stateEl.className=`status ${d.available?'':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
+ stateEl.className=`status ${d.available?'update-available':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
  note.textContent='';note.hidden=true
  btn.disabled=!d.available;btn.textContent=d.available?'更新 Xray':'已是最新'
 }
 
-function ensureXrayRollbackButtons(){
- buildXrayUpdatePanel()
-}
-
 async function checkXrayRollback(){
- ensureXrayRollbackButtons()
  try{xrayRollback=await api('/api/xray/rollback')}catch{xrayRollback=null}
  const b=$('#xray-page-rollback')
  if(b){b.disabled=!xrayRollback?.available;b.textContent=xrayRollback?.available?`回退到 ${xrayRollback.previous}`:'暂无上一版'}
@@ -168,11 +114,16 @@ async function rollbackXray(){
 }
 
 async function checkUpdate(manual=false){
- const latest=$('#update-latest'),note=$('#update-note'),btn=$('#do-update');latest.textContent='检查中';btn.disabled=true;renderXrayUpdateState(null)
+ renderXrayUpdateState(null)
  try{
   const d=await api('/api/xray/update');state.update=d
-  $('#update-current').textContent=d.current?`v${String(d.current).replace(/^v/,'')}`:'未安装';latest.textContent=d.latest?`v${String(d.latest).replace(/^v/,'')}`:'—';note.textContent=d.available?`发现${d.prerelease?'预发布':''}新版本，可更新`:'当前已是最新版本';btn.disabled=!d.available;btn.textContent=d.available?'更新 Xray':'已是最新';renderXrayUpdateState(d);if(manual)toast(d.available?'发现可用更新':'Xray 已是最新')
- }catch(e){latest.textContent='检查失败';note.textContent=e.message;renderXrayUpdateState(null,e.message);if(manual)toast(e.message,true)}
+  renderXrayUpdateState(d)
+  if(manual)toast(d.available?'发现可用更新':'Xray 已是最新')
+ }catch(e){
+  state.update=null
+  renderXrayUpdateState(null,e.message)
+  if(manual)toast(e.message,true)
+ }
  await checkXrayRollback()
 }
 
@@ -184,8 +135,8 @@ async function updateXray(){
   detail:'将 Xray 从 '+(state.update.current||'当前版本')+' 更新到 '+target+'？\n更新失败会恢复旧版本。',
   confirmText:'确认更新'
  }))return
- const buttons=[$('#do-update'),$('#xray-page-do-update')].filter(Boolean)
- buttons.forEach(b=>b.disabled=true)
+ const button=$('#xray-page-do-update')
+ button.disabled=true
  try{
   await XportOperation.run({
    title:'正在更新 Xray',detail:'下载核心、校验并确认运行版本',
@@ -201,7 +152,7 @@ async function updateXray(){
   toast('Xray 已更新并确认运行：'+target)
   await checkUpdate()
  }catch(err){toast('Xray 更新结果未确认：'+err.message,true);renderXrayUpdateState(state.update)}
- finally{buttons.forEach(b=>b.disabled=!state.update?.available)}
+ finally{button.disabled=!state.update?.available}
 }
 
 async function importBackupFile(file){
@@ -285,8 +236,8 @@ async function restartXport(){
 
 function ensureSelfUpdateCard(){
  if($('#xport-self-update'))return
- const page=$('#page-system'),twoCol=page?.querySelector('.two-col');if(!page||!twoCol)return
- twoCol.insertAdjacentHTML('afterend',`<article id="xport-self-update" class="panel xport-update-panel"><div class="panel-head"><div><span class="kicker">X-PORT UPDATE</span><h2>面板更新</h2></div><span id="xport-update-state" class="status"><i></i>未检查</span></div><div class="version-line"><div><small>当前版本</small><b id="xport-update-current">${esc(state.overview?.xportVersion||'0.1.0-alpha')}</b></div><div><small>最新版本</small><b id="xport-update-latest">—</b></div></div><p id="xport-update-note" class="muted tiny">从 GitHub Release 更新 X-port，更新失败自动恢复旧版本。</p><div class="button-row"><button id="check-xport-update" class="btn ghost">检查 X-port</button><button id="do-xport-update" class="btn primary" disabled>更新 X-port</button></div></article>`)
+ const credentials=$('#page-system .system-credentials');if(!credentials)return
+ credentials.insertAdjacentHTML('beforebegin',`<article id="xport-self-update" class="panel xport-update-panel"><div class="panel-head"><div><span class="kicker">X-PORT UPDATE</span><h2>面板更新</h2></div><span id="xport-update-state" class="status"><i></i>未检查</span></div><div class="version-line"><div><small>当前版本</small><b id="xport-update-current">${esc(state.overview?.xportVersion||'0.1.0-alpha')}</b></div><div><small>最新版本</small><b id="xport-update-latest">—</b></div></div><p id="xport-update-note" class="muted tiny">从 GitHub Release 更新 X-port，更新失败自动恢复旧版本。</p><div class="button-row"><button id="check-xport-update" class="btn ghost">检查 X-port</button><button id="do-xport-update" class="btn primary" disabled>更新 X-port</button></div></article>`)
  $('#check-xport-update').onclick=()=>checkXportUpdate(true)
  $('#do-xport-update').onclick=updateXport
 }
@@ -395,16 +346,11 @@ async function enhanceAccountEditor(a){
  }catch(e){details.innerHTML=`<summary><span>高级</span></summary><p class="error tiny">${esc(e.message)}</p>`}
 }
 
-function polishStaticCopy(){
- $('#page-accounts > p.muted.tiny')?.remove()
- $('#panel-mode-note')?.remove()
- const maintenance=$$('#page-system > article.panel').find(p=>p.querySelector('h2')?.textContent.trim()==='运维边界');maintenance?.remove()
- const unit=$('#uptime-days')?.nextElementSibling;if(unit)unit.textContent='天'
- buildXrayUpdatePanel();ensureXrayRollbackButtons();renderXrayUpdateState(state.update)
-}
-
 function bindAdvancedControls(){
- polishStaticCopy();initThemeControl()
+ initThemeControl()
+ $('#xray-page-check').onclick=()=>checkUpdate(true)
+ $('#xray-page-do-update').onclick=updateXray
+ $('#xray-page-rollback').onclick=rollbackXray
  const baseOpen=openAccountModal;openAccountModal=async function(a=null){await baseOpen(a);await enhanceAccountEditor(a)}
  $('#export-accounts')?.addEventListener('click',exportAccounts)
  $('#check-geodata')?.addEventListener('click',()=>checkGeodata(true))
@@ -414,7 +360,7 @@ function bindAdvancedControls(){
  $('#backup-file')?.addEventListener('change',e=>importBackupFile(e.target.files?.[0]))
  const xrayNav=$('#nav button[data-page="xray"]');xrayNav?.addEventListener('click',()=>{renderXrayUpdateState(state.update);if(!xportGeodata)void checkGeodata(false);if(!xrayRollback)void checkXrayRollback()})
  const systemNav=$('#nav button[data-page="system"]');systemNav?.addEventListener('click',()=>{ensureSelfUpdateCard();if(!xportSelfUpdate)void checkXportUpdate(false)})
- bindMetricRings();ensureSelfUpdateCard();void checkXrayRollback()
+ bindMetricRings();ensureSelfUpdateCard()
 }
 
 document.addEventListener('DOMContentLoaded',bindAdvancedControls)

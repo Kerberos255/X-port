@@ -182,6 +182,18 @@ async function run(){
   assert.equal(p.loginCalls(),1)
   assert(p.messages.some(m=>m.bad))
  })
+ await test('unconfirmed backup rollback requires login and is never reported as success',async()=>{
+  const p=page(async(path,opt)=>{
+   if(path==='/api/backups/saved/restore'&&opt?.method==='POST'){
+    throw Object.assign(new Error('backup rollback could not be confirmed'),{status:502,serverError:true,loginRequired:true})
+   }
+   throw Error('unexpected '+path)
+  })
+  await p.call("restoreBackup('saved')")
+  assert.equal(writes(p,'POST'),1)
+  assert.equal(p.loginCalls(),1)
+  assert(p.messages.some(m=>m.bad&&m.msg.includes('rollback could not be confirmed')))
+ })
  await test('Xray restart HTTP 200 but core inactive is not success',async()=>{
   const p=page(async(path,opt)=>{
    if(opt?.method==='POST')return {ok:true}

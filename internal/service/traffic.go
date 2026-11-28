@@ -34,6 +34,13 @@ func (s *Accounts) TrafficHistory(id int64, now time.Time) (TrafficHistory, erro
 	if err != nil {
 		return TrafficHistory{}, err
 	}
+	createdAt, err := s.store.AccountCreatedAt(id)
+	if err != nil {
+		return TrafficHistory{}, err
+	}
+	if created := time.UnixMilli(createdAt); createdAt > 0 && !created.After(now) && created.After(since) {
+		since = created
+	}
 	since = since.In(now.Location())
 	sinceMonth := since.Format("2006-01")
 	index := map[string]store.MonthlyTraffic{}

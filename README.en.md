@@ -66,7 +66,7 @@ See [terminal manager documentation](docs/terminal-manager.md) and the [latest r
 
 - Creating an account does **not** automatically open VPS firewall or cloud security-group ports.
 - Keep SSH/console recovery access before changing management or firewall rules. Different firewall managers cannot provide atomic cross-process changes.
-- Backups contain sensitive account data and administrator password hashes; handle them securely.
+- Backups contain sensitive account data and administrator password hashes; handle them securely. If an older archive lacks the raw Xray account configuration, X-port rejects it before restoring any data. Export a fresh archive after upgrading the original panel, or retain the original database for recovery.
 - For lawful personal use and small deployments, not multi-tenant or mission-critical hosting. Provided **as is** under [AGPL-3.0](LICENSE) without warranty.
 
 ## Development

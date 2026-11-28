@@ -103,11 +103,5 @@ func parseGlobalConfigObject(raw, label string) (map[string]json.RawMessage, err
 func (m *Manager) ApplyWithBase(accounts []model.Account, baseJSON string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	previous := m.BaseConfigJSON
-	m.BaseConfigJSON = baseJSON
-	if err := m.applyLocked(accounts); err != nil {
-		m.BaseConfigJSON = previous
-		return err
-	}
-	return nil
+	return m.applyRuntimeConfigLocked(accounts, m.APIPort, baseJSON)
 }

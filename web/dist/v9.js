@@ -228,38 +228,9 @@ function accountFormHTMLV10(a={}){
  const range=a._portMin&&a._portMax?`${a._portMin}–${a._portMax}`:`${xportPortRangeV6.min}–${xportPortRangeV6.max}`
  return `<form id="account-form" class="account-editor-form"><div class="account-editor-scroll"><div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><div class="form-grid account-editor-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label><span class="field-label-line">${reqLabelV3('端口')} <span class="field-inline-note">（自动分配范围 ${esc(range)}）</span></span><input name="port" type="number" min="1" max="65535" value="${a.port||''}" required placeholder="请输入端口"></label><div class="full proto-credential-fields" id="proto-credential-fields"></div>${accountQuotaCardV6(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details></div></div><div class="account-editor-footer"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
 }
-function renderServerDetailsV10(){
- const panel=$('.server-panel'),sys=state.overview?.system||{};if(!panel)return
- const core=panel.querySelector('.server-core');if(!core)return
- let top=panel.querySelector('.server-top-layout')
- if(!top){
-  top=document.createElement('div');top.className='server-top-layout'
-  core.insertAdjacentElement('beforebegin',top);top.appendChild(core)
- }
- let box=$('#server-details')
- if(!box){box=document.createElement('div');box.id='server-details'}
- box.className='server-details server-facts'
- if(box.parentElement!==top)top.appendChild(box)
- const fields=[
-  ['发行版本',sys.distribution||sys.os||'—'],
-  ['内核版本',sys.kernelVersion||'—'],
-  ['系统类型',sys.systemType||sys.os||'—'],
-  ['主机地址',sys.hostAddress||'—'],
-  ...(sys.hostIPv6 && sys.hostIPv6 !== sys.hostAddress ? [['IPv6 地址',sys.hostIPv6]] : []),
-  ['启动时间',formatBootTimeV5(sys.bootTime)]
- ]
- box.innerHTML=fields.map(([k,v])=>`<div class="server-fact${k==="IPv6 地址"?" is-ipv6":""}"><small>${esc(k)}</small><b title="${esc(v)}">${esc(v)}</b></div>`).join('')
-}
 protocolFieldsV9=protocolFieldsV10
 protocolFieldsV6=protocolFieldsV10
 protocolFieldsV3=protocolFieldsV10
 refreshProtocolFieldsV3=refreshProtocolFieldsV10
 accountFormHTMLV6=accountFormHTMLV10
 accountFormHTMLV3=accountFormHTMLV10
-renderServerDetailsV5=renderServerDetailsV10
-
-document.addEventListener('DOMContentLoaded',()=>{
- $('#online-note')?.remove()
- $$('.health-panel .health-row').forEach(row=>{if(row.querySelector('span')?.textContent?.trim()==='配置模型')row.remove()})
- renderServerDetailsV10()
-})

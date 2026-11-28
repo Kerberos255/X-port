@@ -29,75 +29,6 @@ function ensureThemeControlV4(){
  if(b)b.setAttribute('aria-label',b.title||'切换白天/夜间模式')
 }
 
-function polishAccountCopyV4(){
- const list=$('#accounts-list')
- if(list&&!$('#online-note')){
-  const note=document.createElement('p')
-  note.id='online-note';note.className='online-note'
-  note.textContent='在线数按当前 ESTABLISHED TCP 的远端 IP 去重，是设备数近似值；同一 NAT 下多个设备可能合并，UDP 不计入。'
-  list.insertAdjacentElement('afterend',note)
- }
-}
-
-/* Overview composition. Xray updates belong on the Xray page; the
-   overview keeps health where the update card used to be and swaps services
-   with real-time traffic. */
-function arrangeOverviewV5(){
- const grid=$('.overview-grid');if(!grid)return
- const server=$('.server-panel',grid),services=$('.services',grid),traffic=$('.traffic-panel',grid),health=$('.health-panel',grid),update=$('.update-panel',grid)
- update?.remove()
- ;[server,services,traffic,health].filter(Boolean).forEach(el=>grid.appendChild(el))
-}
-
-function formatBootTimeV5(value){
- const n=Number(value||0)
- if(!n)return '—'
- try{return new Date(n).toLocaleString([], {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch{return '—'}
-}
-
-function renderServerDetailsV5(){
- const panel=$('.server-panel'),sys=state.overview?.system||{};if(!panel)return
- let box=$('#server-details')
- if(!box){
-  box=document.createElement('div');box.id='server-details';box.className='server-details'
-  panel.querySelector('.server-core')?.insertAdjacentElement('afterend',box)
- }
- const fields=[
-  ['发行版本',sys.distribution||sys.os||'—'],
-  ['内核版本',sys.kernelVersion||'—'],
-  ['系统类型',sys.systemType||sys.os||'—'],
-  ['主机地址',sys.hostAddress||'—'],
-  ['启动时间',formatBootTimeV5(sys.bootTime)]
- ]
- box.innerHTML=fields.map(([k,v],i)=>`<div class="server-detail ${i===4?'wide':''}"><small>${esc(k)}</small><b title="${esc(v)}">${esc(v)}</b></div>`).join('')
-}
-
-if(typeof loadOverview==='function'){
- const loadOverviewV5=loadOverview
- loadOverview=async function(...args){
-  const out=await loadOverviewV5(...args)
-  renderServerDetailsV5()
-  return out
- }
-}
-
-/* Real DOM content for account switches: do not use a floating ::after label.
-   This keeps 开/关 clipped inside the switch even when the account row narrows. */
-if(typeof renderAccountsV3==='function'){
- const renderAccountsV5=renderAccountsV3
- renderAccountsV3=function(){
-  const out=renderAccountsV5()
-  $$('.account-toggle').forEach(b=>{
-   const on=b.classList.contains('on')
-   let label=b.querySelector('.account-toggle-state')
-   if(!label){label=document.createElement('span');label.className='account-toggle-state';b.appendChild(label)}
-   label.textContent=on?'开':'关'
-   b.setAttribute('aria-label',on?'停用账号':'启用账号')
-  })
-  return out
- }
-}
-
 /* Put the two account policy switches in the footer, left of the actions. */
 function accountCoreFieldsV5(a){
  const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):'',qgb=a.quotaBytes?(Number(a.quotaBytes)/1073741824).toFixed(2):''
@@ -117,9 +48,4 @@ if(typeof accountFormHTMLV3==='function'){
  }
 }
 
-document.addEventListener('DOMContentLoaded',()=>{
- ensureThemeControlV4()
- polishAccountCopyV4()
- arrangeOverviewV5()
- renderServerDetailsV5()
-})
+document.addEventListener('DOMContentLoaded',ensureThemeControlV4)

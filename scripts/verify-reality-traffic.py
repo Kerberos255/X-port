@@ -76,6 +76,7 @@ def verify(root, stack):
     base = {"outbounds": [{"protocol": "freedom", "tag": "direct", "settings": {
         "finalRules": [{"action": "allow", "network": "tcp", "ip": [HOST + "/32"], "port": str(origin_port)}]
     }}]}
+    base["dns"] = {"servers": ["1.1.1.1"]}
     with contextlib.closing(sqlite3.connect(data / "xport.db")) as db, db:
         db.execute("INSERT INTO settings(key,value) VALUES(?,?)", ("xray_global_config", json.dumps(base)))
         db.execute("UPDATE settings SET value=? WHERE key='xray_api_port'", (str(api_port),))
@@ -154,6 +155,10 @@ def verify(root, stack):
     assert after["allTimeBytes"] == row["allTimeBytes"], after
     assert api(path) == history, "manual reset changed monthly history"
 
+    backup = api("backups", {})
+    revised_base = {**base, "dns": {"servers": ["9.9.9.9"]}}
+    assert api("xray/config", {"config": revised_base}, "PUT")["config"]["dns"] == revised_base["dns"]
+
     # Move StatsService to a second loopback port without restarting X-port.
     settings = api("settings")
     settings.pop("panelTLS", None)
@@ -171,14 +176,30 @@ def verify(root, stack):
     # Both processes restart; nothing can come from the former core's memory.
     stop_panel()
     stop_core()
-    start("xray", XRAY, "run", "-config", str(config))
+    stop_core = start("xray", XRAY, "run", "-config", str(config))
     wait_port(next_api_port)
     start_panel()
     login()
     assert api(path) == history, "monthly data did not survive restart"
     persisted, = api("accounts")["accounts"]
     assert persisted["allTimeBytes"] == row["allTimeBytes"], persisted
-    print("Real VLESS/RAW/REALITY + Vision: managed config, transfer, quota/month/lifetime, reset, live API port change, restart OK")
+    # Restore both the old settings and traffic to the already-running panel.
+    assert api("backups/" + backup["name"] + "/restore", {})["loginRequired"]
+    login()
+    restored, = api("accounts")["accounts"]
+    assert restored["allTimeBytes"] == after["allTimeBytes"], restored
+    assert api("settings")["xrayApiPort"] == api_port
+    rendered = json.loads(config.read_text())
+    stats_inbound, = (entry for entry in rendered["inbounds"] if entry["tag"] == "api")
+    assert stats_inbound["port"] == api_port, rendered
+    assert rendered["dns"] == base["dns"], rendered
+    stop_core()
+    start("xray-restored", XRAY, "run", "-config", str(config))
+    wait_port(api_port)
+    transfer()
+    recorded = until(lambda: sampled() if api("accounts")["accounts"][0]["monthDownBytes"] > restored["monthDownBytes"] else False, seconds=17)
+    assert recorded["monthDownBytes"] >= restored["monthDownBytes"] + len(PAYLOAD), recorded
+    print("Real VLESS/RAW/REALITY + Vision: quota, history, live port change, restart and backup restore (port, DNS and fresh traffic) OK")
 
 
 if __name__ == "__main__":

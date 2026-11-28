@@ -254,7 +254,7 @@ async function openAccountTrafficV3(a){
   const history=await api(`/api/accounts/${a.id}/traffic`)
   if(!target.isConnected)return
   target.removeAttribute('role')
-  const rows=history.months.map(m=>`<tr><th scope="row">${esc(m.month)}${m.status==='partial'?'<small> · 自启用统计起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
+  const rows=history.months.map(m=>`<tr><th scope="row">${esc(m.month)}${m.status==='partial'?'<small> · 自开始记录日起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
   target.innerHTML=`<p class="muted">自 ${esc(history.since)} 开始记录。这里显示完整月度记录，不受手动重置影响。</p><table class="traffic-history"><thead><tr><th scope="col">月份</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead><tbody>${rows}</tbody></table>`
  }catch(e){if(target.isConnected)target.textContent=e.message}
 }
@@ -271,7 +271,7 @@ function accountActionV3(action,label,disabled=false){
 function accountActionsV3(a){
  const toggleTitle=a.enabled?'停用账号':a.disabledReason==='quota'?'额度已用完':a.disabledReason==='expiry'?'账号已到期':'启用账号'
  return `<div class="row-actions account-actions" role="group" aria-label="${esc(a.name)} · 账号操作">
-  <div class="account-switch-slot"><button type="button" class="account-toggle ${a.enabled?'on':''}" data-act="toggle" role="switch" aria-checked="${a.enabled?'true':'false'}" title="${toggleTitle}" aria-label="${toggleTitle}"><i></i></button></div>
+  <div class="account-switch-slot"><button type="button" class="account-toggle ${a.enabled?'on':''}" data-act="toggle" role="switch" aria-checked="${a.enabled?'true':'false'}" title="${toggleTitle}" aria-label="${a.enabled?'停用账号':'启用账号'}"><i></i><span class="account-toggle-state">${a.enabled?'开':'关'}</span></button></div>
   <div class="account-action-buttons">${accountActionV3('edit','编辑账号')}${accountActionV3('clone','复制账号',!a.editable)}${accountActionV3('share','分享账号',!a.editable)}${accountActionV3('reset',a.quotaBytes?'重置配额':'重置本月流量')}${accountActionV3('delete','删除账号')}</div>
  </div>`
 }
@@ -538,15 +538,6 @@ async function deleteAccountV3(id){
 }
 
 
-async function loadSettingsV3(){
- try{const d=await api('/api/settings'),f=$('#settings-form');for(const [k,v0] of Object.entries(d)){const el=f.elements.namedItem(k);if(!el)continue;let v=v0??'';if(k==='panelListen'&&/^:\d+$/.test(String(v)))v=String(v).slice(1);el.value=v}f.elements.currentPassword.value='';f.elements.newPassword.value='';const input=f.elements.namedItem('panelListen');if(input&&!input.parentElement.querySelector('.listen-hint'))input.insertAdjacentHTML('afterend','<small class="listen-hint">只填端口表示监听所有地址；需要限制地址时可填 127.0.0.1:8080。</small>')}catch(e){toast(e.message,true)}
-}
-async function saveSettingsV3(e){
- e.preventDefault();const f=e.currentTarget;let listen=String(formValue(f,'panelListen')||'').trim();if(/^\d+$/.test(listen))listen=':'+listen
- const body={panelListen:listen,panelBasePath:formValue(f,'panelBasePath'),panelDomain:formValue(f,'panelDomain'),panelCertFile:formValue(f,'panelCertFile'),panelKeyFile:formValue(f,'panelKeyFile'),xrayApiPort:Number(formValue(f,'xrayApiPort')),portMin:Number(formValue(f,'portMin')),portMax:Number(formValue(f,'portMax')),defaultRealitySni:formValue(f,'defaultRealitySni'),defaultRealityDest:formValue(f,'defaultRealityDest'),adminUsername:formValue(f,'adminUsername'),currentPassword:formValue(f,'currentPassword'),newPassword:formValue(f,'newPassword')}
- try{const d=await api('/api/settings',{method:'PUT',body:JSON.stringify(body)});f.elements.currentPassword.value='';f.elements.newPassword.value='';await loadSettingsV3();toast(d.restartRequired?'设置已保存；重启 X-port 后生效':'设置已保存')}catch(x){toast(x.message,true)}
-}
-
 let accountPollBusy=false
 function canPollAccountsV3(){
  return !document.hidden&&state.page==='accounts'&&!$('#app').classList.contains('hidden')&&
@@ -567,10 +558,8 @@ async function pollAccountsV3(){
 }
 
 function initV3(){
- renderAccounts=renderAccountsV3;openAccountModal=openAccountModalV3;loadSettings=loadSettingsV3
+ openAccountModal=openAccountModalV3
  const add=$('#add-account');if(add)add.onclick=()=>openAccountModalV3()
- const settings=$('#settings-form');if(settings)settings.onsubmit=saveSettingsV3
- const dayUnit=$('#uptime-days')?.nextElementSibling;if(dayUnit)dayUnit.textContent='天'
  if(state.page==='accounts'){renderAccountsV3();void loadOnlineConnectionsV3(true)}
  if(xportOnlineTimer)clearInterval(xportOnlineTimer)
  xportOnlineTimer=setInterval(pollAccountsV3,10000)

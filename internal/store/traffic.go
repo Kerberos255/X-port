@@ -123,6 +123,12 @@ func (s *Store) AccountTraffic(month string) (map[int64]AccountTrafficTotals, er
 	return out, rows.Err()
 }
 
+func (s *Store) AccountCreatedAt(accountID int64) (int64, error) {
+	var createdAt int64
+	err := s.db.QueryRow(`SELECT created_at FROM accounts WHERE id=?`, accountID).Scan(&createdAt)
+	return createdAt, err
+}
+
 func (s *Store) AccountMonthlyTraffic(accountID int64, from, through string) ([]MonthlyTraffic, error) {
 	var key string
 	if err := s.db.QueryRow(`SELECT traffic_key FROM accounts WHERE id=?`, accountID).Scan(&key); err != nil {

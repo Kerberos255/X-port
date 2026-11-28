@@ -86,13 +86,90 @@ func (s *Accounts) persistRuntimeState(current, next []model.Account, configChan
 	return nil
 }
 
+// ErrRestoreRollbackUnconfirmed marks failures where at least one rollback
+// step failed. A caller must not treat the old credentials or runtime as verified.
+var ErrRestoreRollbackUnconfirmed = errors.New("backup rollback could not be confirmed")
+
+type runtimeConfigApplier interface {
+	ApplyWithRuntimeConfig([]model.Account, int, string) error
+}
+
 func (s *Accounts) RestoreSnapshot(snapshot store.Snapshot) error {
-	s.mu.Lock(); defer s.mu.Unlock()
-	if s.applier == nil { return errors.New("Xray applier is not configured") }
-	old,err:=s.store.Snapshot();if err!=nil{return err}
-	if err:=s.store.ReplaceSnapshot(snapshot);err!=nil{return fmt.Errorf("restore database failed: %w",err)}
-	if err:=s.applier.Apply(snapshot.Accounts);err!=nil{_ = s.store.ReplaceSnapshot(old);_ = s.applier.Apply(old.Accounts);return fmt.Errorf("backup Xray validation failed; database and Xray were rolled back: %w",err)}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.applier == nil {
+		return errors.New("Xray applier is not configured")
+	}
+
+	port, base, err := snapshotRuntimeConfig(snapshot)
+	if err != nil {
+		return err
+	}
+	old, err := s.store.Snapshot()
+	if err != nil {
+		return err
+	}
+	configApplier, supportsRuntimeConfig := s.applier.(runtimeConfigApplier)
+	if !supportsRuntimeConfig {
+		oldPort, oldBase, err := snapshotRuntimeConfig(old)
+		if err != nil {
+			return err
+		}
+		if port != oldPort || base != oldBase {
+			return errors.New("Xray runtime configuration applier is not configured")
+		}
+	}
+
+	if err := s.store.ReplaceSnapshot(snapshot); err != nil {
+		return fmt.Errorf("restore database failed: %w", err)
+	}
+	var applyErr error
+	if supportsRuntimeConfig {
+		applyErr = configApplier.ApplyWithRuntimeConfig(snapshot.Accounts, port, base)
+	} else {
+		applyErr = s.applier.Apply(snapshot.Accounts)
+	}
+	if applyErr == nil {
+		return nil
+	}
+
+	// The manager restores its previous port/base on a failed apply. Retry
+	// that configuration for the original account set and verify its outcome.
+	dbErr := s.store.ReplaceSnapshot(old)
+	runtimeErr := s.applier.Apply(old.Accounts)
+	if dbErr == nil && runtimeErr == nil {
+		return fmt.Errorf("backup Xray apply failed; database and Xray were rolled back: %w", applyErr)
+	}
+	errs := []error{ErrRestoreRollbackUnconfirmed, fmt.Errorf("backup Xray apply failed: %w", applyErr)}
+	if dbErr != nil {
+		errs = append(errs, fmt.Errorf("database rollback failed: %w", dbErr))
+	}
+	if runtimeErr != nil {
+		errs = append(errs, fmt.Errorf("Xray rollback failed: %w", runtimeErr))
+	}
+	return fmt.Errorf("%w; preserve the pre-restore backup and verify the database and Xray before retrying",
+		errors.Join(errs...))
+}
+
+func snapshotRuntimeConfig(snapshot store.Snapshot) (int, string, error) {
+	port := defaults.XrayAPIPort
+	if raw := strings.TrimSpace(snapshot.Settings["xray_api_port"]); raw != "" {
+		var err error
+		port, err = strconv.Atoi(raw)
+		if err != nil || port < 1 || port > 65535 {
+			return 0, "", errors.New("invalid Xray API port in backup")
+		}
+	}
+	for _, a := range snapshot.Accounts {
+		if a.Port == port {
+			return 0, "", fmt.Errorf("Xray API port conflicts with backup account %q", a.Name)
+		}
+	}
+	base := snapshot.Settings["xray_global_config"]
+	if _, err := xray.EditableGlobalConfig(base); err != nil {
+		return 0, "", fmt.Errorf("invalid global Xray configuration in backup: %w", err)
+	}
+	return port, strings.TrimSpace(base), nil
 }
 
 func (s *Accounts) prepareInput(in *accountcfg.Input, accounts []model.Account) error {

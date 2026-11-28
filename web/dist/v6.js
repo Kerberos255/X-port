@@ -202,36 +202,47 @@ openAccountModalV3=async function(a=null){
 }
 openAccountModal=openAccountModalV3
 
-function settingsCredentialChangedV6(f){return String(formValue(f,'adminUsername')).trim()!==xportSettingsAdminV6||String(formValue(f,'newPassword')).length>0}
-function syncAdminReauthV6(){
- const f=$('#settings-form');if(!f)return
- const changed=settingsCredentialChangedV6(f);let wrap=$('#settings-current-password-wrap')
- if(changed&&!wrap){const anchor=f.elements.namedItem('newPassword')?.closest('label');anchor?.insertAdjacentHTML('afterend','<label id="settings-current-password-wrap" class="admin-reauth">确认当前密码*<input name="currentPassword" type="password" autocomplete="current-password" required></label>')}
- if(!changed&&wrap)wrap.remove()
+function settingsCredentialChangedV6(f){
+ return String(formValue(f,'adminUsername')).trim()!==xportSettingsAdminV6||String(formValue(f,'newPassword')).length>0
 }
-async function loadSettingsV6(){
+function syncAdminReauthV6(){
+ const f=$('#credentials-form'),changed=Boolean(f.dataset.ready)&&settingsCredentialChangedV6(f)
+ const wrap=$('#settings-current-password-wrap'),current=f.elements.namedItem('currentPassword')
+ wrap.hidden=!changed
+ current.disabled=!changed
+ current.required=changed
+ if(!changed)current.value=''
+ f.querySelector('button[type="submit"]').disabled=!changed||f.dataset.submitting==='1'
+}
+async function loadSettingsV6({networkOnly=false}={}){
+ const f=$('#settings-form'),credentials=$('#credentials-form')
  try{
-  const d=await api('/api/settings'),f=$('#settings-form'),listen=parsePanelListenV6(d.panelListen)
-  xportPanelListenHostV6=listen.host;xportSettingsAdminV6=String(d.adminUsername||'');xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000}
-  for(const [k,v] of Object.entries(d)){if(k==='panelListen'||k==='currentPassword')continue;const el=f.elements.namedItem(k);if(el)el.value=v??''}
-  f.elements.namedItem('panelListen').value=listen.port;f.elements.namedItem('newPassword').value='';$('#settings-current-password-wrap')?.remove()
+  const d=await api('/api/settings'),listen=parsePanelListenV6(d.panelListen)
+  xportPanelListenHostV6=listen.host
+  xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000}
+  for(const [k,v] of Object.entries(d)){
+   if(k==='panelListen')continue
+   const el=f.elements.namedItem(k);if(el)el.value=v??''
+  }
+  f.elements.namedItem('panelListen').value=listen.port
+  f.dataset.ready='1'
+  f.querySelector('button[type="submit"]').disabled=false
+  if(!networkOnly){
+   xportSettingsAdminV6=String(d.adminUsername||'')
+   credentials.reset()
+   credentials.elements.namedItem('adminUsername').value=xportSettingsAdminV6
+   credentials.dataset.ready='1'
+   syncAdminReauthV6()
+  }
  }catch(e){toast(e.message,true)}
 }
 async function saveSettingsV6(e){
  e.preventDefault()
  const f=e.currentTarget
- if(f.dataset.submitting==='1')return
+ if(!f.dataset.ready||f.dataset.submitting==='1')return
  const port=String(formValue(f,'panelListen')||'').trim()
  if(!/^\d+$/.test(port)||Number(port)<1||Number(port)>65535){
   toast('面板端口必须是 1–65535',true);return
- }
- const changing=settingsCredentialChangedV6(f)
- const current=changing?String(formValue(f,'currentPassword')||''):''
- if(changing&&!current){
-  syncAdminReauthV6()
-  f.elements.namedItem('currentPassword')?.focus()
-  toast('修改管理员账号或密码时需要确认当前密码',true)
-  return
  }
  const body={panelListen:joinPanelListenV6(xportPanelListenHostV6,port),
   panelBasePath:formValue(f,'panelBasePath'),panelDomain:formValue(f,'panelDomain'),
@@ -239,41 +250,64 @@ async function saveSettingsV6(e){
   xrayApiPort:Number(formValue(f,'xrayApiPort')),
   portMin:Number(formValue(f,'portMin')),portMax:Number(formValue(f,'portMax')),
   defaultRealitySni:formValue(f,'defaultRealitySni'),
-  defaultRealityDest:formValue(f,'defaultRealityDest'),
-  adminUsername:formValue(f,'adminUsername'),currentPassword:current,
-  newPassword:formValue(f,'newPassword')}
- const fields=['panelListen','panelBasePath','panelDomain','panelCertFile',
-  'panelKeyFile','xrayApiPort','portMin','portMax','defaultRealitySni','defaultRealityDest']
+  defaultRealityDest:formValue(f,'defaultRealityDest')}
  const readMatches=async()=>{
   const d=await api('/api/settings')
-  return fields.every(key=>String(d[key]??'')===String(body[key]??''))
+  return Object.keys(body).every(key=>String(d[key]??'')===String(body[key]??''))
  }
  f.dataset.submitting='1'
  const button=f.querySelector('button[type="submit"]')
- if(button)button.disabled=true
+ button.disabled=true
  try{
   const result=await XportOperation.run({
    title:'正在保存系统设置',detail:'提交面板参数并核对最新配置',
-   perform:()=>changing
-    ?api('/api/settings',{method:'PUT',body:JSON.stringify(body)})
-    :applyConfirmedMutationV3(
-     ()=>api('/api/settings',{method:'PUT',body:JSON.stringify(body)}),readMatches,
-     {requireXray:false}),
-   // Credential changes may invalidate the current session immediately.
-   verify:changing?undefined:async()=>{if(!await readMatches())throw uncertainMutationV3('系统设置未在最新配置中确认')}
+   perform:()=>applyConfirmedMutationV3(
+    ()=>api('/api/settings',{method:'PUT',body:JSON.stringify(body)}),readMatches,
+    {requireXray:false}),
+   verify:async()=>{if(!await readMatches())throw uncertainMutationV3('系统设置未在最新配置中确认')}
   })
-  if(changing){
-   const pw=f.elements.namedItem('currentPassword'),newPw=f.elements.namedItem('newPassword')
-   if(pw)pw.value=''
-   if(newPw)newPw.value=''
-  }else await loadSettingsV6()
+  await loadSettingsV6({networkOnly:true})
   toast(result.value?.restartRequired||result.restartRequired?'设置已保存，重启 X-port 后生效':'设置已保存')
  }catch(err){toast((err.applied||err.uncertain?'设置结果未确认：':'')+err.message,true)}
- finally{f.dataset.submitting='0';if(button)button.disabled=false}
+ finally{f.dataset.submitting='0';button.disabled=false}
+}
+async function saveCredentialsV6(e){
+ e.preventDefault()
+ const f=e.currentTarget
+ if(!f.dataset.ready||f.dataset.submitting==='1'||!settingsCredentialChangedV6(f))return
+ const body={adminUsername:String(formValue(f,'adminUsername')).trim(),
+  currentPassword:String(formValue(f,'currentPassword')),newPassword:String(formValue(f,'newPassword'))}
+ if(!body.adminUsername||!body.currentPassword){
+  syncAdminReauthV6()
+  f.elements.namedItem(body.adminUsername?'currentPassword':'adminUsername').focus()
+  toast('请填写管理员用户名和当前密码',true);return
+ }
+ if(body.newPassword){
+  const n=new TextEncoder().encode(body.newPassword).length
+  if(!body.newPassword.trim()||n<12||n>72){
+   toast('新密码不能为空白，长度须为 12–72 字节',true);return
+  }
+ }
+ f.dataset.submitting='1'
+ syncAdminReauthV6()
+ try{
+  await XportOperation.run({
+   title:'正在更新登录凭据',detail:'验证当前密码并更新管理员登录',
+   perform:()=>api('/api/settings/credentials',{method:'PUT',body:JSON.stringify(body)})
+  })
+  xportSettingsAdminV6=body.adminUsername
+  f.reset()
+  f.elements.namedItem('adminUsername').value=xportSettingsAdminV6
+  toast('登录凭据已更新')
+ }catch(err){
+  toast((err.status&&err.status<500?'':'未确认凭据更新结果，请先核对登录状态：')+err.message,true)
+ }finally{f.dataset.submitting='0';syncAdminReauthV6()}
 }
 function initV6(){
- loadSettings=loadSettingsV6
- const f=$('#settings-form');if(f){f.onsubmit=saveSettingsV6;f.querySelector('.listen-hint')?.remove();f.elements.namedItem('adminUsername')?.addEventListener('input',syncAdminReauthV6);f.elements.namedItem('newPassword')?.addEventListener('input',syncAdminReauthV6)}
+ $('#settings-form').onsubmit=saveSettingsV6
+ const credentials=$('#credentials-form')
+ credentials.onsubmit=saveCredentialsV6
+ for(const name of ['adminUsername','newPassword'])credentials.elements.namedItem(name).addEventListener('input',syncAdminReauthV6)
  const add=$('#add-account');if(add)add.onclick=()=>void openAccountModalV3()
 }
 document.addEventListener('DOMContentLoaded',initV6)
