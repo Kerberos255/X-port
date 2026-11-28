@@ -89,8 +89,10 @@ func (u *Updater) Stage(ctx context.Context) (Info, string, error) {
 	_ = os.Remove(backup)
 	if err := os.Rename(binary, backup); err != nil { return Info{}, "", err }
 	if err := copyBinary(candidate, binary); err != nil {
-		_ = os.Rename(backup, binary)
-		return Info{}, "", err
+		if restoreErr := os.Rename(backup, binary); restoreErr != nil {
+			return Info{}, backup, fmt.Errorf("install candidate: %w; binary rollback could not be confirmed: %w", err, restoreErr)
+		}
+		return Info{}, "", fmt.Errorf("install candidate; previous binary restored: %w", err)
 	}
 	info.Current = candidateVersion
 	info.Available = false
@@ -102,7 +104,6 @@ func (u *Updater) Restore(backup string) error {
 	binary := u.BinaryPath
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil { binary = resolved }
 	if _, err := os.Stat(backup); err != nil { return err }
-	_ = os.Remove(binary)
 	return os.Rename(backup, binary)
 }
 

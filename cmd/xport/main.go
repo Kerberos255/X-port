@@ -60,13 +60,27 @@ func serve(args []string)error{
 	certFile:=strings.TrimSpace(stringSetting(st,"panel_cert_file",""));keyFile:=strings.TrimSpace(stringSetting(st,"panel_key_file",""));if (certFile=="")!=(keyFile==""){return errors.New("panel_cert_file and panel_key_file must be configured together")}
 	basePath:=panelpath.Normalize(stringSetting(st,"panel_base_path",defaults.PanelBasePath))
 	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",Manager:manager})
-	ctx,cancel:=context.WithCancel(context.Background());defer cancel();stats:=&xray.StatsReader{BinaryPath:*xrayBin,Timeout:4*time.Second};go runtimeLoop(ctx,accounts,stats,manager.StatsServer)
+	if recovered, err := updater.RecoverInterruptedMaintenance(); err != nil {
+		return fmt.Errorf("recover interrupted Xray maintenance: %w", err)
+	} else if recovered {
+		log.Print("Recovered interrupted Xray maintenance before starting the panel")
+	}
+	readTraffic := func(ctx context.Context) (xray.TrafficSnapshot, error) {
+		stats := xray.StatsReader{BinaryPath: *xrayBin, Server: manager.StatsServer(), Timeout: 4 * time.Second}
+		return stats.Read(ctx)
+	}
+	accounts.WithTrafficReader(readTraffic)
+	accounts.SetTrafficPolicyGuard(panel.TrafficPolicyGuard)
+	updater.BeforeActivation = accounts.SettleBeforeActivation
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go runtimeLoop(ctx, accounts, readTraffic)
 	srv:=&http.Server{Addr:listenAddr,Handler:panel.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:20*time.Second,WriteTimeout:2*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	scheme:="http";if certFile!=""{scheme="https"};log.Printf("X-port %s listening on %s://%s%s",version,scheme,listenAddr,basePath)
 	listener,err:=panelListener(listenAddr);if err!=nil{return err}
 	if certFile!=""{err=srv.ServeTLS(listener,certFile,keyFile)}else{err=srv.Serve(listener)};if errors.Is(err,http.ErrServerClosed){return nil};return err
 }
-func runtimeLoop(ctx context.Context, accounts *service.Accounts, stats *xray.StatsReader, statsServer func() string) {
+func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(context.Context) (xray.TrafficSnapshot, error)) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	lastLogged := time.Time{}
@@ -77,16 +91,11 @@ func runtimeLoop(ctx context.Context, accounts *service.Accounts, stats *xray.St
 		}
 	}
 	tick := func() {
-		now := time.Now()
-		stats.Server = statsServer()
-		values, err := stats.ReadAndReset(ctx)
+		err := accounts.PollTraffic(time.Now(), func() (xray.TrafficSnapshot, error) {
+			return read(ctx)
+		})
 		if err != nil {
-			logLimited("Xray stats unavailable", err)
-		}
-		// Expiry and quota-period settlement must continue even while Xray
-		// cannot report traffic.
-		if err := accounts.ApplyTraffic(values, now); err != nil {
-			logLimited("account runtime policy failed", err)
+			logLimited("account traffic or runtime policy failed", err)
 		}
 	}
 	tick()

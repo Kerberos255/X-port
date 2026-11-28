@@ -203,17 +203,24 @@ async function createAccountWithRecoveryV3(body,before,submit){
 
 
 
+let xportOnlineRawConnections={}
+
+// Count unique remote IPs; keep the socket count for the tooltip.
 async function loadOnlineConnectionsV3(render=true){
  if(state.page!=='accounts')return
  try{
   const d=await api('/api/accounts/online')
-  xportOnlineConnections=d.connections||{}
+  xportOnlineConnections=d.peers||d.connections||{}
+  xportOnlineRawConnections=d.connections||{}
   if(render)renderAccountsV3()
  }catch{}
 }
 function onlinePillV3(a){
- const n=Number(xportOnlineConnections[String(a.id)]??0)
- return `<span class="online-pill ${n>0?'on':''}" title="当前 ESTABLISHED TCP 连接数；XHTTP 单个客户端可能同时建立多条连接"><i></i>${n>0?`在线 ${n}`:'离线'}</span>`
+ const id=String(a.id),peers=Number(xportOnlineConnections[id]??0),connections=Number(xportOnlineRawConnections[id]??0)
+ const title=peers>0
+  ?`按 ESTABLISHED TCP 的远端 IP 去重，约 ${peers} 个活跃客户端；当前 ${connections} 条 TCP 连接。相同 NAT 下多个设备可能合并，UDP 不计入。`
+  :'当前没有检测到 ESTABLISHED TCP 客户端；UDP 不计入在线判断。'
+ return `<span class="online-pill ${peers>0?'on':''}" title="${esc(title)}"><i></i>${peers>0?`在线 ${peers}`:'离线'}</span>`
 }
 let accountTrafficPeriod='month'
 function renderAccountTrafficSummary(accounts){
@@ -294,63 +301,28 @@ function renderAccountsV3(){
  $$('.account-row').forEach(row=>row.onclick=e=>{
   const b=e.target.closest('button[data-act]');if(!b||b.disabled)return
   const id=Number(row.dataset.id),a=state.accounts.find(x=>x.id===id)
-  ;({edit:()=>openAccountModalV3(a),clone:()=>openCloneModalV3(id),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a),toggle:()=>toggleAccountV3(id,!a.enabled,b)})[b.dataset.act]?.()
+  ;({edit:()=>openAccountModalV3(a),clone:()=>openCloneModal(id),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a),toggle:()=>toggleAccountV3(id,!a.enabled,b)})[b.dataset.act]?.()
  })
 }
 
-function reqLabelV3(text){return `${text}<span class="required-mark">*</span>`}
-function commonAccountFieldsV3(a){
- const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):'',qgb=a.quotaBytes?(Number(a.quotaBytes)/1073741824).toFixed(2):''
- return `<label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label>${reqLabelV3('端口')}<input name="port" type="number" min="1" max="65535" value="${a.port||''}" required placeholder="1 - 65535"></label><label>流量上限 / GB<input name="quota" type="number" min="0" step="0.1" value="${qgb}" placeholder="0 = 不限"></label><label>到期时间<input name="expiry" type="datetime-local" value="${expiry}"></label><span class="checkline"><input name="enabled" type="checkbox" ${a.id?(a.enabled?'checked':''):'checked'} aria-label="启用账号">启用账号</span><span class="checkline"><input name="monthlyReset" type="checkbox" ${a.monthlyReset?'checked':''} aria-label="每月 1 日自动清零本期流量">每月 1 日自动清零本期流量</span><p class="muted tiny full">月初清零只重置本期上下行，累计总流量保留；额度耗尽导致的停用会在清零后自动恢复。</p>`
-}
-function createAdvancedV3(p,a,network,security){
- let body='<p class="muted tiny expert-note">低频参数放在这里。未填写的项目使用 Xray 默认值；创建后还能继续编辑更完整的高级设置。</p>'
- if(security==='reality'){
-  body+=`<div class="expert-section"><div class="expert-section-title">REALITY <small>服务端</small></div><label>Target<input name="dest" value="${esc(a.dest||'')}" placeholder="example.com:443"></label><label>Server Name / SNI<input name="serverName" value="${esc(a.serverName||'')}" placeholder="example.com"></label><label>Private Key<input name="privateKey" value="${esc(a.privateKey||'')}" placeholder="留空自动生成"></label><label>Short ID<input name="shortId" value="${esc(a.shortId||'')}" placeholder="留空自动生成"></label><p class="muted tiny full expert-note">Public Key 会由 Private Key 自动派生，创建后在这里显示。</p></div>`
- }
- if(network==='xhttp')body+=`<div class="expert-section"><div class="expert-section-title">XHTTP <small>创建后可配置 mode / padding / stream 参数</small></div><p class="muted tiny full expert-note">新账号默认交给 Xray 使用 auto；packet-up、stream-up 等低频项可创建后再调整。</p></div>`
- return body
-}
-function protocolFieldsV3(p,a){
- const transport=!['socks','http'].includes(p),network=a.network||'tcp',security=a.security||(p==='vless'||p==='trojan'?'reality':'none');let cred=''
- if(p==='vless')cred=`<label>UUID<input name="credential" value="${esc(a.credential||'')}" placeholder="留空自动生成"></label><label>Flow<input name="flow" value="${esc(a.flow||'xtls-rprx-vision')}"></label>`
- if(p==='vmess')cred=`<label>UUID<input name="credential" value="${esc(a.credential||'')}" placeholder="留空自动生成"></label><label>VMess Security<select name="clientSecurity">${['auto','aes-128-gcm','chacha20-poly1305','none','zero'].map(x=>option(x,x,a.clientSecurity||'auto')).join('')}</select></label>`
- if(p==='trojan')cred=`<label>Trojan 密码<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成"></label>`
- if(p==='shadowsocks')cred=`<label>加密方式<select name="method">${['chacha20-ietf-poly1305','aes-256-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'].map(x=>option(x,x,a.method||'chacha20-ietf-poly1305')).join('')}</select></label><label>服务器密码<input name="serverPassword" value="${esc(a.serverPassword||'')}" placeholder="留空自动生成"></label><label>客户端密码<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成"></label>`
- if(p==='socks'||p==='http')cred=`<label>用户名<input name="username" value="${esc(a.username||'')}"></label><label>密码<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成"></label>`
- if(!transport)return `<div class="advanced-grid">${cred}</div>`
- const allowedSecurity=(p==='vless'||p==='trojan')?['none','tls','reality']:['none','tls']
- return `<div class="advanced-grid">${cred}<label>传输<select name="network" id="network-select">${[['tcp','RAW'],['xhttp','XHTTP'],['grpc','gRPC'],['ws','WebSocket'],['httpupgrade','HTTPUpgrade']].map(([v,l])=>option(v,l,network)).join('')}</select></label><label>传输安全<select name="security" id="security-select">${allowedSecurity.map(x=>option(x,x.toUpperCase(),security)).join('')}</select></label><label class="transport-host">Host<input name="host" value="${esc(a.host||'')}"></label><label class="transport-path">Path<input name="path" value="${esc(a.path||'')}" placeholder="/"></label><label class="transport-service">gRPC Service<input name="serviceName" value="${esc(a.serviceName||'')}"></label></div>`
-}
-function accountFormHTMLV3(a={}){
- const p=String(a.protocol||'vless').toLowerCase(),editing=Boolean(a.id)
- if(editing&&!a.editable)return `<div class="modal-title"><span>IMPORTED ACCOUNT</span><h2>${esc(a.name)}</h2></div><div class="readonly-note"><p>该账号使用 ${esc(p.toUpperCase())}，X-port 会继续原样运行它。</p><p class="muted tiny">当前没有专用编辑器；原始 Xray 配置保持不变。</p></div>`
- return `<div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><form id="account-form" class="form-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label>${commonAccountFieldsV3(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny">${editing?'展开后读取高级配置。':'低频配置，可按需展开。'}</div></details><div class="form-actions full"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></form>`
-}
-function refreshProtocolFieldsV3(full){
- const p=$('#protocol-select')?.value||full.protocol||'vless',box=$('#proto-fields');if(!box)return
- box.innerHTML=protocolFieldsV3(p,full);const net=$('#network-select'),sec=$('#security-select')
- const tune=()=>{const n=net?.value||'tcp';$$('.transport-host',box).forEach(e=>e.style.display=['ws','httpupgrade','xhttp'].includes(n)?'grid':'none');$$('.transport-path',box).forEach(e=>e.style.display=['ws','httpupgrade','xhttp'].includes(n)?'grid':'none');$$('.transport-service',box).forEach(e=>e.style.display=n==='grpc'?'grid':'none');if(!full.id){const c=$('#expert-content');if(c)c.innerHTML=createAdvancedV3(p,full,n,sec?.value||'none')}}
- net?.addEventListener('change',tune);sec?.addEventListener('change',tune);tune()
-}
+function reqLabelV3(text){return `<span class="field-label">${text}<span class="required-mark">*</span></span>`}
 function commaListV3(a){return Array.isArray(a)?a.join(', '):''}
-function expertSectionV3(title,sub,body){return `<div class="expert-section"><div class="expert-section-title">${title}<small>${sub||''}</small></div>${body}</div>`}
-function renderExpertV3(d){
+function expertSectionV3(title,body){return `<div class="expert-section"><div class="expert-section-title">${title}</div>${body}</div>`}
+function expertMarkup(d){
  let html=''
  let common=`<span class="expert-check full proxy-protocol-row"><span class="proxy-protocol-copy"><b>接收 PROXY Protocol</b></span><input id="expert-proxy" type="checkbox" ${d.acceptProxyProtocol?'checked':''} aria-label="接收 PROXY Protocol"></span>`
- if(d.supportsFallbacks)common+=`<label class="full">Fallbacks JSON<textarea id="expert-fallbacks" spellcheck="false">${esc(d.fallbacksJson||'[]')}</textarea><small class="field-hint">Xray 当前要求 RAW/TCP + TLS；通常还需 ALPN http/1.1。</small></label>`
+ if(d.supportsFallbacks)common+=`<label class="full">Fallbacks JSON<textarea id="expert-fallbacks" spellcheck="false">${esc(d.fallbacksJson||'[]')}</textarea></label>`
  if(d.supportsHttpHeader)common+=`<label class="full">HTTP 伪装 Header JSON<textarea id="expert-http-header" spellcheck="false" placeholder='{"type":"http","request":{},"response":{}}'>${esc(d.httpHeaderJson||'')}</textarea></label>`
- html+=expertSectionV3('通用','Xray 低频项',common)
+ html+=expertSectionV3('通用',common)
  if(d.supportsReality){
-  html+=expertSectionV3('REALITY','当前 Xray 服务端字段',`<label>Target<input id="expert-reality-target" value="${esc(d.realityTarget||'')}"></label><label>Server Names<input id="expert-reality-names" value="${esc(commaListV3(d.realityServerNames))}" placeholder="example.com"></label><label class="full">Private Key<input id="expert-reality-private" value="${esc(d.realityPrivateKey||'')}" placeholder="留空自动生成"></label><label class="full">Public Key（只读）<input id="expert-reality-public" value="${esc(d.realityPublicKey||'')}" placeholder="创建后自动派生（只读）" readonly></label><label>Short IDs<input id="expert-reality-shortids" value="${esc(commaListV3(d.realityShortIds))}" placeholder="留空自动生成"></label><label>xver<input id="expert-reality-xver" type="number" min="0" max="2" value="${Number(d.realityXver||0)}"></label><label>Min Client Ver<input id="expert-reality-minver" value="${esc(d.realityMinClientVer||'')}"></label><label>Max Client Ver<input id="expert-reality-maxver" value="${esc(d.realityMaxClientVer||'')}"></label><label>Max Time Diff / ms<input id="expert-reality-timediff" type="number" min="0" value="${Number(d.realityMaxTimeDiff||0)}"></label><label>ML-DSA-65 Seed<input id="expert-reality-mldsa" value="${esc(d.realityMldsa65Seed||'')}"></label><span class="expert-check full"><input id="expert-reality-show" type="checkbox" ${d.realityShow?'checked':''} aria-label="Show debug">Show debug</span>`)
+  html+=expertSectionV3('REALITY',`<label>Target<input id="expert-reality-target" value="${esc(d.realityTarget||'')}"></label><label>Server Names<input id="expert-reality-names" value="${esc(commaListV3(d.realityServerNames))}" placeholder="example.com"></label><label class="full">Private Key<input id="expert-reality-private" value="${esc(d.realityPrivateKey||'')}" placeholder="留空自动生成"></label><label class="full">Public Key（只读）<input id="expert-reality-public" value="${esc(d.realityPublicKey||'')}" placeholder="创建后自动派生（只读）" readonly></label><label>Short IDs<input id="expert-reality-shortids" value="${esc(commaListV3(d.realityShortIds))}" placeholder="留空自动生成"></label><label>xver<input id="expert-reality-xver" type="number" min="0" max="2" value="${Number(d.realityXver||0)}"></label><label>Min Client Ver<input id="expert-reality-minver" value="${esc(d.realityMinClientVer||'')}"></label><label>Max Client Ver<input id="expert-reality-maxver" value="${esc(d.realityMaxClientVer||'')}"></label><label>Max Time Diff / ms<input id="expert-reality-timediff" type="number" min="0" value="${Number(d.realityMaxTimeDiff||0)}"></label><label>ML-DSA-65 Seed<input id="expert-reality-mldsa" value="${esc(d.realityMldsa65Seed||'')}"></label><span class="expert-check full"><input id="expert-reality-show" type="checkbox" ${d.realityShow?'checked':''} aria-label="Show debug">Show debug</span>`)
  }
  if(d.supportsTls){
-  html+=expertSectionV3('TLS','服务端安全参数',`<label>ALPN<input id="expert-tls-alpn" value="${esc(commaListV3(d.tlsAlpn))}" placeholder="h2, http/1.1"></label><label>Min Version<input id="expert-tls-min" value="${esc(d.tlsMinVersion||'')}"></label><label>Max Version<input id="expert-tls-max" value="${esc(d.tlsMaxVersion||'')}"></label><label>Cipher Suites<input id="expert-tls-ciphers" value="${esc(d.tlsCipherSuites||'')}"></label><span class="expert-check full"><input id="expert-tls-reject" type="checkbox" ${d.tlsRejectUnknownSni?'checked':''} aria-label="Reject Unknown SNI">Reject Unknown SNI</span><label class="full">Certificates JSON<textarea id="expert-tls-certs" spellcheck="false">${esc(d.tlsCertificatesJson||'[]')}</textarea></label>`)
+  html+=expertSectionV3('TLS',`<label>ALPN<input id="expert-tls-alpn" value="${esc(commaListV3(d.tlsAlpn))}" placeholder="h2, http/1.1"></label><label>Min Version<input id="expert-tls-min" value="${esc(d.tlsMinVersion||'')}"></label><label>Max Version<input id="expert-tls-max" value="${esc(d.tlsMaxVersion||'')}"></label><label>Cipher Suites<input id="expert-tls-ciphers" value="${esc(d.tlsCipherSuites||'')}"></label><span class="expert-check full"><input id="expert-tls-reject" type="checkbox" ${d.tlsRejectUnknownSni?'checked':''} aria-label="Reject Unknown SNI">Reject Unknown SNI</span><label class="full">Certificates JSON<textarea id="expert-tls-certs" spellcheck="false">${esc(d.tlsCertificatesJson||'[]')}</textarea></label>`)
  }
  if(d.supportsXhttp){
-  html+=expertSectionV3('XHTTP','当前 Xray transport 参数',`<label>Mode<select id="expert-xhttp-mode">${['','auto','packet-up','stream-up','stream-one'].map(x=>option(x,x||'默认 / auto',d.xhttpMode||'')).join('')}</select></label><label>xPaddingBytes<input id="expert-xhttp-padding" value="${esc(d.xhttpXPaddingBytes||'')}"></label><label>scMaxEachPostBytes<input id="expert-xhttp-postbytes" value="${esc(d.xhttpScMaxEachPostBytes||'')}"></label><label>scMaxBufferedPosts<input id="expert-xhttp-buffered" type="number" min="0" value="${Number(d.xhttpScMaxBufferedPosts||0)}"></label><label>scStreamUpServerSecs<input id="expert-xhttp-streamsecs" value="${esc(d.xhttpScStreamUpServerSecs||'')}"></label><label>uplinkHTTPMethod<input id="expert-xhttp-method" value="${esc(d.xhttpUplinkHttpMethod||'')}"></label><span class="expert-check full"><input id="expert-xhttp-nosse" type="checkbox" ${d.xhttpNoSseHeader?'checked':''} aria-label="noSSEHeader">noSSEHeader</span>`)
+  html+=expertSectionV3('XHTTP',`<label>Mode<select id="expert-xhttp-mode">${['','auto','packet-up','stream-up','stream-one'].map(x=>option(x,x||'默认 / auto',d.xhttpMode||'')).join('')}</select></label><label>xPaddingBytes<input id="expert-xhttp-padding" value="${esc(d.xhttpXPaddingBytes||'')}"></label><label>scMaxEachPostBytes<input id="expert-xhttp-postbytes" value="${esc(d.xhttpScMaxEachPostBytes||'')}"></label><label>scMaxBufferedPosts<input id="expert-xhttp-buffered" type="number" min="0" value="${Number(d.xhttpScMaxBufferedPosts||0)}"></label><label>scStreamUpServerSecs<input id="expert-xhttp-streamsecs" value="${esc(d.xhttpScStreamUpServerSecs||'')}"></label><label>uplinkHTTPMethod<input id="expert-xhttp-method" value="${esc(d.xhttpUplinkHttpMethod||'')}"></label><span class="expert-check full"><input id="expert-xhttp-nosse" type="checkbox" ${d.xhttpNoSseHeader?'checked':''} aria-label="noSSEHeader">noSSEHeader</span>`)
  }
- html+=`<p class="muted tiny expert-note">未展示的迁移字段不会被清空；保存只修改本页明确列出的高级项。</p><div class="expert-actions"><button id="save-expert" type="button" class="btn ghost">保存高级设置</button></div>`
  return `<div class="expert-body">${html}</div>`
 }
 function splitListV3(v){return String(v||'').split(',').map(s=>s.trim()).filter(Boolean)}
@@ -402,30 +374,6 @@ async function loadExpertV3(id,details){
   }
   c.oninput=markDraft
   c.onchange=markDraft
-  const save=$('#save-expert')
-  if(changed){
-   // The only supported write while the transport is unsaved is the bottom
-   // account Save button. Legacy versions hide the standalone expert button.
-   if(save){
-    save.disabled=true
-    save.textContent='请使用底部「保存并应用」'
-   }
-   return
-  }
-  if(!save)return
-  save.onclick=async()=>{
-   const body=expertBodyFromFormV3(d);save.disabled=true;save.textContent='应用中…'
-   try{
-    await XportOperation.run({
-     title:'正在保存高级设置',detail:'账号 '+id+' · Xray 配置',
-     perform:()=>mutationWithRecoveryV3(()=>api(`/api/accounts/${id}/expert`,{method:'PUT',body:JSON.stringify(body)}),async()=>Boolean(await api(`/api/accounts/${id}/expert`))),
-     verify:()=>XportOperation.refreshAccounts()
-    })
-    details._expertDraft=null
-    details._expertData=null
-    toast('高级设置已应用');await loadAccounts();await loadOverview();await loadOnlineConnectionsV3(false);await loadExpertV3(id,details)
-   }catch(e){toast(e.message,true);save.disabled=false;save.textContent='保存高级设置'}
-  }
  }catch(e){
   if((details._expertEpoch||0)===epoch){
    // A transient GET error must be retryable after closing/reopening Advanced.
@@ -435,24 +383,6 @@ async function loadExpertV3(id,details){
   }
  }
 }
-async function openAccountModalV3(a=null){
- let full=a||{};if(a?.id){try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}}
- openModal(accountFormHTMLV3(full));if(full.id&&!full.editable)return
- $('#cancel-form').onclick=closeModal;refreshProtocolFieldsV3(full)
- const details=$('#account-advanced');if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details)}})
- $('#protocol-select')?.addEventListener('change',()=>{const p=$('#protocol-select').value;full={...full,protocol:p,credential:'',username:'',password:'',serverPassword:'',privateKey:'',shortId:'',serverName:'',dest:'',host:'',path:'',serviceName:'',network:'tcp',security:(p==='vless'||p==='trojan')?'reality':'none'};refreshProtocolFieldsV3(full)})
- $('#account-form').onsubmit=async e=>{
-  e.preventDefault();const f=e.currentTarget,p=full.id?full.protocol:formValue(f,'protocol'),port=Number(formValue(f,'port'))
-  if(!port){toast('端口不能为空',true);return}
-  const body={name:formValue(f,'name'),enabled:new FormData(f).get('enabled')==='on',monthlyReset:new FormData(f).get('monthlyReset')==='on',port,protocol:p,credential:formValue(f,'credential'),username:formValue(f,'username'),password:formValue(f,'password'),serverPassword:formValue(f,'serverPassword'),clientSecurity:formValue(f,'clientSecurity'),method:formValue(f,'method'),flow:formValue(f,'flow'),network:formValue(f,'network'),security:formValue(f,'security'),serverName:formValue(f,'serverName'),dest:formValue(f,'dest'),privateKey:formValue(f,'privateKey'),shortId:formValue(f,'shortId'),host:formValue(f,'host'),path:formValue(f,'path'),serviceName:formValue(f,'serviceName'),quotaBytes:Math.round(Number(formValue(f,'quota')||0)*1073741824),expiryTime:formValue(f,'expiry')?new Date(formValue(f,'expiry')).getTime():0}
-  const b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='应用中…';const before=new Set(state.accounts.map(x=>Number(x.id)))
-  try{
-   await mutationWithRecoveryV3(()=>full.id?api(`/api/accounts/${full.id}`,{method:'PUT',body:JSON.stringify(body)}):api('/api/accounts',{method:'POST',body:JSON.stringify(body)}),async()=>{if(full.id){const cur=await api(`/api/accounts/${full.id}`);return cur.name===body.name&&Number(cur.port)===body.port&&String(cur.protocol).toLowerCase()===String(body.protocol).toLowerCase()}const d=await api('/api/accounts');return (d.accounts||[]).some(x=>!before.has(Number(x.id))&&x.name===body.name&&Number(x.port)===body.port)})
-   closeModal();await loadAccounts();await loadOverview();await loadOnlineConnectionsV3(false);toast(full.id?'账号已更新':'账号已创建')
-  }catch(x){toast(x.message,true);b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
- }
-}
-
 async function toggleAccountV3(id,enabled,button){
  if(button.disabled)return
  button.disabled=true
@@ -475,10 +405,60 @@ async function toggleAccountV3(id,enabled,button){
   if(!err.applied&&!err.uncertain)button.disabled=false
  }
 }
-function openCloneModalV3(id){
- const a=state.accounts.find(x=>x.id===id);openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a?.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>${reqLabelV3('新账号')}<input name="name" value="${esc((a?.name||'account')+' copy')}" required></label><label>${reqLabelV3('新端口')}<input name="port" type="number" min="1" max="65535" required></label><p class="muted tiny full">协议与传输参数会复制；UUID/密码自动重新生成，本期与累计流量清零。</p><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`)
- $('#clone-cancel').onclick=closeModal;$('#clone-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget),name=String(f.get('name')||''),port=Number(f.get('port')||0),before=new Set(state.accounts.map(x=>Number(x.id)));try{await mutationWithRecoveryV3(()=>api(`/api/accounts/${id}/clone`,{method:'POST',body:JSON.stringify({name,port})}),async()=>{const d=await api('/api/accounts');return(d.accounts||[]).some(x=>!before.has(Number(x.id))&&x.name===name&&Number(x.port)===port)});closeModal();await loadAccounts();await loadOverview();await loadOnlineConnectionsV3(false);toast('账号已克隆')}catch(x){toast(x.message,true)}}
+async function openCloneModal(id){
+ const a=state.accounts.find(x=>Number(x.id)===id)
+ if(!a)return toast('源账号已不存在，请刷新列表',true)
+ openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>新账号名<input name="name" value="${esc((a.name||'account')+' copy')}" required></label><label>新端口<input id="clone-port" name="port" type="number" min="1" max="65535" placeholder="正在随机分配…"></label><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`)
+ $('#clone-cancel').onclick=closeModal
+ const portInput=$('#clone-port')
+ try{
+  const suggested=await api('/api/accounts/port-suggestion')
+  if(!$('#clone-form'))return
+  portInput.value=suggested.port||''
+ }catch(err){toast(err.message,true)}
+ $('#clone-form').onsubmit=async e=>{
+  e.preventDefault()
+  const form=e.currentTarget
+  if(form.dataset.submitting==='1')return
+  form.dataset.submitting='1'
+  const f=new FormData(form),name=String(f.get('name')||'').trim(),port=Number(f.get('port')||0)
+  const button=form.querySelector('button[type=submit]')
+  button.disabled=true;button.textContent='克隆中…'
+  try{
+   const snapshot=await api('/api/accounts')
+   const before=new Set((snapshot.accounts||[]).map(x=>Number(x.id)))
+   const body={name,port,protocol:a.protocol}
+   let clonedID=0
+   const outcome=await XportOperation.run({
+    title:'正在克隆账号',detail:name,
+    perform:async()=>{
+     const result=await createAccountWithRecoveryV3(body,before,
+      ()=>api(`/api/accounts/${id}/clone`,{method:'POST',body:JSON.stringify({name,port})}))
+     clonedID=Number(result.value?.id||0)
+     if(!clonedID){
+      const created=await readCreatedAccountV3(before,body)
+      clonedID=Number(created?.id||0)
+     }
+     if(!clonedID)throw uncertainMutationV3('克隆结果尚未找到匹配的新账号 ID')
+     return result
+    },
+    verify:async()=>{
+     const rows=await XportOperation.refreshAccounts()
+     if(!rows.some(x=>Number(x.id)===clonedID&&x.name===name&&
+       String(x.protocol).toLowerCase()===String(a.protocol).toLowerCase()&&
+       (!port||Number(x.port)===port)))
+      throw uncertainMutationV3('新账号尚未在克隆结果中确认')
+    }
+   })
+   closeModal()
+   toast('账号已克隆'+(outcome.xrayReady===false?'；Xray 尚未确认恢复':''),outcome.xrayReady===false)
+  }catch(err){
+   toast((err.uncertain?'结果未确认，请先刷新账号列表：':'')+err.message,true)
+   if(!err.applied&&!err.uncertain){button.disabled=false;button.textContent='克隆并应用';form.dataset.submitting='0'}
+  }
+ }
 }
+
 async function resetTrafficV3(id){
  const a=state.accounts.find(x=>Number(x.id)===id)
  if(!a)return
@@ -566,8 +546,6 @@ async function pollAccountsV3(){
 }
 
 function initV3(){
- openAccountModal=openAccountModalV3
- const add=$('#add-account');if(add)add.onclick=()=>openAccountModalV3()
  if(state.page==='accounts'){renderAccountsV3();void loadOnlineConnectionsV3(true)}
  if(xportOnlineTimer)clearInterval(xportOnlineTimer)
  xportOnlineTimer=setInterval(pollAccountsV3,10000)
@@ -575,11 +553,8 @@ function initV3(){
 }
 document.addEventListener('DOMContentLoaded',initV3)
 
-/* Display transport fields before security fields in Advanced. */
-function reorderExpertSectionsV10(html){
- const template=document.createElement('template')
- template.innerHTML=html
- const body=template.content.querySelector('.expert-body')||template.content
+function reorderExpertSections(root){
+ const body=root.querySelector('.expert-body')||root
  const sections=[...body.querySelectorAll('.expert-section')]
  const byTitle=title=>sections.find(section=>section.querySelector('.expert-section-title')?.textContent?.trim().startsWith(title))
  const xhttp=body.querySelector('#expert-xhttp-mode')?.closest('.expert-section')||byTitle('XHTTP')
@@ -589,9 +564,15 @@ function reorderExpertSectionsV10(html){
   const security=reality||tls
   if(security)body.insertBefore(xhttp,security)
  }
+}
+
+function renderExpertV3(config){
+ const template=document.createElement('template')
+ template.innerHTML=expertMarkup(config)
+ const root=template.content
+ reorderExpertSections(root)
+ applyXHTTPDefaultHints(root)
+ upgradeFallbackEditor(root)
+ insertRealityPreset(root)
  return template.innerHTML
 }
-const createAdvancedV3BeforeV10=createAdvancedV3
-createAdvancedV3=(...args)=>reorderExpertSectionsV10(createAdvancedV3BeforeV10(...args))
-const renderExpertV3BeforeV10=renderExpertV3
-renderExpertV3=(...args)=>reorderExpertSectionsV10(renderExpertV3BeforeV10(...args))

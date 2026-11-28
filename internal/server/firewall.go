@@ -299,6 +299,7 @@ func (s *Server) firewallNote(w http.ResponseWriter,r *http.Request){
  note:=strings.TrimSpace(in.Note)
  if len(note)>360||len([]rune(note))>120{writeError(w,400,"note is too long");return}
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),15*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir());if err!=nil{writeError(w,502,"failed to inspect firewall rules");return}
  found:=false
@@ -319,6 +320,7 @@ func (s *Server) firewallRuleChange(w http.ResponseWriter,r *http.Request){
   writeError(w,400,"invalid firewall rule");return
  }
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),100*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir())
  if err!=nil{writeError(w,502,"could not inspect firewall");return}
@@ -377,6 +379,7 @@ func (s *Server) firewallPurpose(w http.ResponseWriter,r *http.Request){
  purpose:=strings.TrimSpace(in.Purpose)
  if len(purpose)>180||len([]rune(purpose))>60{writeError(w,400,"purpose is too long");return}
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),15*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir());if err!=nil{writeError(w,502,"failed to inspect firewall rules");return}
  found:=false;for _,rr:=range snap.Rules{if rr.ID==in.ID{found=true;break}}
@@ -411,6 +414,7 @@ func (s *Server) firewallControl(w http.ResponseWriter,r *http.Request){
  if in.Action=="add-drop"||in.Action=="remove-drop"||in.Action=="pause-drop"||in.Action=="resume-drop"{id=dropID}
  if id!=in.ID{writeError(w,409,"rule changed or stale selection");return}
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),100*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir())
  if err!=nil{writeError(w,502,"cannot inspect firewall before rule change");return}
@@ -585,6 +589,7 @@ func (s *Server) firewallExternalEdit(w http.ResponseWriter,r *http.Request){
   writeError(w,400,"explicit external-rule consent and a valid revision are required");return
  }
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),100*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir())
  if err!=nil{writeError(w,502,"cannot inspect firewall before external edit");return}
@@ -689,6 +694,7 @@ func (s *Server) firewallExternalRemove(w http.ResponseWriter,r *http.Request) {
   writeError(w,400,"explicit consent and a valid rule revision are required");return
  }
  s.firewallMu.Lock();defer s.firewallMu.Unlock()
+ if s.panelUpdatePending(){writeError(w,409,"panel update is pending");return}
  ctx,cancel:=context.WithTimeout(r.Context(),100*time.Second);defer cancel()
  snap,err:=ops.InspectFirewall(ctx,s.store.Dir())
  if err!=nil{writeError(w,502,"cannot inspect firewall before external removal");return}

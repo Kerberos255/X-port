@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"archive/zip"
 	"encoding/json"
 	"bytes"
@@ -98,6 +99,8 @@ func (s *Server) updateGeodata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
+	if !s.acquireMaintenance(w) { return }
+	defer s.maintenanceMu.Unlock()
 	dir := s.backupDir(); if dir == "" { writeError(w, 503, "backup directory is not configured"); return }
 	if err := os.MkdirAll(dir, 0750); err != nil { writeError(w, 500, err.Error()); return }
 	name := "xport-import-" + time.Now().Format("20060102-150405.000") + ".json.gz"
@@ -146,7 +149,11 @@ func (s *Server) hasPendingFirewallChanges()(bool,error){
 // generation. Session cookies are invalidated by restarts, so this endpoint
 // must work without authentication for the browser to verify a handoff.
 func (s *Server) panelVersion(w http.ResponseWriter,r *http.Request){
- writeJSON(w,200,map[string]any{"version":buildinfo.Current,"instance":s.instanceID})
+ info := map[string]any{"version": buildinfo.Current, "instance": s.instanceID}
+ if status := s.panelUpdateResult(r.URL.Query().Get("update")); status != "" {
+  info["updateResult"] = status
+ }
+ writeJSON(w, 200, info)
 }
 func (s *Server) panelUpdateState(w http.ResponseWriter,r *http.Request){
  pending,err:=s.hasPendingFirewallChanges()
@@ -168,6 +175,13 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 	if !s.acquireMaintenance(w) { return }
 	defer s.maintenanceMu.Unlock()
 	if s.panelService == "" { writeError(w, 503, "panel service is not configured"); return }
+	var req struct { OperationID string `json:"operationId"` }
+	if r.ContentLength != 0 && decodeJSON(w, r, &req) != nil { return }
+	if req.OperationID == "" { req.OperationID = newPanelUpdateID() }
+	if !validPanelUpdateID(req.OperationID) {
+		writeError(w, http.StatusBadRequest, "invalid panel update operation ID")
+		return
+	}
 	pending,err:=s.hasPendingFirewallChanges()
 	if err!=nil{writeError(w,500,"cannot verify pending firewall changes");return}
 	if pending{writeError(w,409,"confirm or restore pending firewall changes before updating X-port");return}
@@ -188,13 +202,36 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 		writeError(w,409,"firewall confirmation is pending; update deferred")
 		return
 	}
-	scheduleErr:=ops.ScheduleVerifiedBinaryRestart(s.panelService, binary, previous, time.Second)
-	if scheduleErr==nil { s.panelHandoffUntil = time.Now().Add(30 * time.Second) }
+	statusPath := s.panelUpdateResultPath()
+	var scheduleErr error
+	if statusPath != "" {
+		scheduleErr = writePanelUpdateResult(statusPath, req.OperationID, "pending")
+	}
+	if scheduleErr == nil {
+		scheduleErr = ops.ScheduleVerifiedBinaryRestartWithStatus(s.panelService, binary, previous, time.Second, statusPath, req.OperationID)
+	}
+	if scheduleErr == nil && statusPath == "" { s.panelHandoffUntil = time.Now().Add(30 * time.Second) }
 	s.firewallMu.Unlock()
 	if scheduleErr!=nil{
-		_ = u.Restore(previous)
-		writeError(w,502,"could not schedule verified X-port restart: "+scheduleErr.Error())
+		status, err := recoverPanelScheduleFailure(scheduleErr, func() error { return u.Restore(previous) })
+		if statusPath != "" {
+			outcome := "rolled_back"
+			if status == http.StatusInternalServerError { outcome = "rollback_failed" }
+			if reportErr := writePanelUpdateResult(statusPath, req.OperationID, outcome); reportErr != nil {
+				log.Printf("could not record X-port update outcome: %v", reportErr)
+			}
+		}
+		writeError(w, status, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"update":info,"scheduled":true})
+	response := map[string]any{"update": info, "scheduled": true}
+	if statusPath != "" { response["operationId"] = req.OperationID }
+	writeJSON(w, http.StatusAccepted, response)
+}
+
+func recoverPanelScheduleFailure(scheduleErr error, restore func() error) (int, error) {
+	if err := restore(); err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("X-port restart scheduling failed: %w; binary rollback could not be confirmed: %w", scheduleErr, err)
+	}
+	return http.StatusBadGateway, fmt.Errorf("X-port restart scheduling failed; previous binary restored: %w", scheduleErr)
 }
