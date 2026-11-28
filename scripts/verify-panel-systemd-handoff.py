@@ -159,7 +159,7 @@ def verify(root):
                 return state.get("updateResult") == expected and state
 
             run("sudo", "systemd-run", "--quiet", "--unit=xport", "--property=Type=exec",
-                "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
+                "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict", "--property=PrivateTmp=yes",
                 f"--property=ReadWritePaths={data} {live}",
                 "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
                 str(binary), "serve", "--data", str(data), "--xray-service=", "--xray-binary", "/bin/false")
