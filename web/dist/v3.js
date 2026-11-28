@@ -232,9 +232,11 @@ function renderAccountTrafficSummary(accounts){
  $('#sum-traffic-down').textContent=`↓ ${fmtBytes(down)}`
  $('#sum-traffic-label').textContent=label+'流量'
  $('#sum-monthly').textContent=fmtBytes(total)
- const coverage=$('#sum-traffic-coverage')
- coverage.hidden=!unclassified
- coverage.textContent=unclassified?`累计总量含 ${fmtBytes(unclassified)} 无法区分上传和下载的旧记录。`:''
+ const note=$('#traffic-note')
+ const info=unclassified?`累计总量含 ${fmtBytes(unclassified)} 未分方向的旧记录。`:''
+ note.hidden=!info
+ note.dataset.tip=info
+ note.setAttribute('aria-label',info)
  $$('#traffic-period button').forEach(b=>{
   b.setAttribute('aria-pressed',String(b.dataset.period===accountTrafficPeriod))
   b.onclick=()=>{accountTrafficPeriod=b.dataset.period;renderAccountTrafficSummary(state.accounts)}

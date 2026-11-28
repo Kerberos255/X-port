@@ -9,7 +9,7 @@ const app=fs.readFileSync('web/dist/app.js','utf8')
 const appBackup=app.slice(app.indexOf('async function readBackupsStrict()'),
  app.indexOf("\ndocument.addEventListener('DOMContentLoaded',boot)"))
 const appRestart=app.slice(app.indexOf('async function restartXray(){'),
- app.indexOf('\nasync function loadLogs(){'))
+ app.indexOf('\nasync function loadLogs('))
 const extra=fs.readFileSync('web/dist/extra.js','utf8')
 const panelRestart=extra.slice(extra.indexOf('async function restartXport(){'),
  extra.indexOf('\nfunction ensureSelfUpdateCard(){'))

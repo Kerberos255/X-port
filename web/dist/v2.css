@@ -171,8 +171,7 @@ nav button{font-size:13px}
 .online-pill{font-size:10.5px;padding:5px 8px;gap:6px}
 .online-pill i{width:7px;height:7px}
 .login-card label,.form-grid label{font-size:10.5px}
-.login-card input,.form-grid input,.form-grid select,.share-link{font-size:13px}
-.btn{font-size:12px}
+.login-card input,.form-grid input,.form-grid select,.share-link{font-size:var(--field-font)}
 .log-output{font-size:11px}
 .backup-row b,.backup-item b{font-size:12px}
 .backup-row small,.backup-item small{font-size:10px}

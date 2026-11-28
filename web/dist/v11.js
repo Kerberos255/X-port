@@ -145,9 +145,9 @@ function injectGlobalXrayEditorV11(){
  panel.className='panel global-xray-panel'
  panel.id='xray-global-config-panel'
  panel.innerHTML=`<div class="panel-head"><div><span class="kicker">ADVANCED CONFIG</span><h2>全局 Xray 高级配置</h2></div><div class="button-row compact xray-editor-tools"><span id="xray-global-state" class="status"><i></i>未读取</span><button id="format-xray-global" class="btn ghost" type="button">格式化</button></div></div>
-  <p class="muted tiny">api / stats / inbounds 由 X-port 管理，不允许在该入口覆盖；可编辑 routing / dns / outbounds / policy。</p>
-  <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
-  <div class="button-row global-config-actions"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button">验证并应用</button></div>`
+  <p class="muted tiny" id="xray-global-help">仅编辑 routing / dns / outbounds / policy，入站和端口在「账号」页管理。</p>
+  <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" aria-describedby="xray-global-help xray-global-apply-note" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
+  <div class="global-config-actions"><p class="muted tiny" id="xray-global-apply-note">未保留的区段会被移除；校验通过后重启 Xray。</p><div class="global-config-buttons"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button" aria-describedby="xray-global-apply-note">验证并应用</button></div></div>`
  log.parentNode.insertBefore(panel,log)
  panel.querySelector('#format-xray-global').onclick=()=>{
   const editor=panel.querySelector('#xray-global-config')
@@ -190,7 +190,7 @@ async function saveGlobalXrayConfigV11(){
  catch(err){toast(err.message,true);return}
  if(!await XportOperation.ask({
   title:'确认应用 Xray 高级配置',
-  detail:'将先执行 xray run -test 验证；若重启失败则自动恢复旧配置。',
+  detail:'先校验配置，通过后将重启 Xray。若新配置启动失败，会尝试恢复旧配置。',
   confirmText:'验证并应用'
  }))return
  button.disabled=true

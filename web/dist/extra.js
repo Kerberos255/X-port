@@ -73,21 +73,27 @@ function renderXrayUpdateState(d,error=''){
  if(!stateEl||!cur||!latest||!note||!btn)return
  if(error){stateEl.className='status bad';stateEl.innerHTML='<i></i>检查失败';latest.textContent='—';note.textContent=error;note.hidden=false;btn.disabled=true;btn.textContent='更新 Xray';return}
  if(!d){btn.disabled=true;btn.textContent='更新 Xray';stateEl.className='status';stateEl.innerHTML='<i></i>检查中';note.textContent='';note.hidden=true;return}
- cur.textContent=d.current?`v${String(d.current).replace(/^v/,'')}`:'未安装'
- latest.textContent=d.latest?`v${String(d.latest).replace(/^v/,'')}`:'—'
+ cur.textContent=formatXrayVersion(d.current,'未安装')
+ latest.textContent=formatXrayVersion(d.latest)
  stateEl.className=`status ${d.available?'update-available':'ok'}`;stateEl.innerHTML=`<i></i>${d.available?'可更新':'已是最新'}`
  note.textContent='';note.hidden=true
  btn.disabled=!d.available;btn.textContent=d.available?'更新 Xray':'已是最新'
 }
 
+function hasXrayRollbackTarget(info){
+ const normalize=value=>String(value||'').trim().replace(/^v(?=\d)/i,'')
+ const target=normalize(info?.previous)
+ return Boolean(info?.available&&target&&target!==normalize(info.current))
+}
+
 async function checkXrayRollback(){
  try{xrayRollback=await api('/api/xray/rollback')}catch{xrayRollback=null}
- const b=$('#xray-page-rollback')
- if(b){b.disabled=!xrayRollback?.available;b.textContent=xrayRollback?.available?`回退到 ${xrayRollback.previous}`:'暂无上一版'}
+ const b=$('#xray-page-rollback'), available=hasXrayRollbackTarget(xrayRollback)
+ if(b){b.hidden=!available;b.disabled=!available;b.textContent=available?`回退到 ${xrayRollback.previous}`:'暂无上一版'}
 }
 
 async function rollbackXray(){
- if(!xrayRollback?.available){await checkXrayRollback();if(!xrayRollback?.available)return}
+ if(!hasXrayRollbackTarget(xrayRollback)){await checkXrayRollback();if(!hasXrayRollbackTarget(xrayRollback))return}
  const target=String(xrayRollback.previous||'')
  if(!await XportOperation.ask({
   title:'确认回退 Xray',

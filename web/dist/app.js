@@ -1,7 +1,9 @@
 const $=(s,r=document)=>r.querySelector(s)
 const $$=(s,r=document)=>[...r.querySelectorAll(s)]
-const state={accounts:[],overview:null,update:null,networkSample:null,page:'overview'}
+const state={accounts:[],overview:null,update:null,networkSample:null,networkHistory:[],page:'overview'}
 const protocols=['vless','vmess','trojan','shadowsocks','socks','http']
+const LOG_LINES=300
+let logService='xray',logRequest=0
 
 function fmtBytes(n,rate=false){n=Number(n||0);const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}const d=n>=100||i===0?0:n>=10?1:2;return `${n.toFixed(d)} ${u[i]}${rate?'/s':''}`}
 function fmtPercent(a,b){return b?Math.round(Number(a)/Number(b)*100):0}
@@ -11,7 +13,7 @@ function toast(msg,bad=false){const e=$('#toast');e.textContent=msg;e.classList.
 function reasonText(a){if(a.enabled)return '运行中';return ({quota:'流量额度已用完',expiry:'已到期',manual:'手动停用'})[a.disabledReason]||'已停用'}
 function formValue(form,name){return new FormData(form).get(name)??''}
 
-async function api(path,options={}){const opts={credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}};const res=await fetch(path,opts);let data=null;const ct=res.headers.get('content-type')||'';if(ct.includes('application/json')){try{data=await res.json()}catch{}}if(!res.ok){const err=new Error(data?.error||`HTTP ${res.status}`);err.status=res.status;err.serverError=Boolean(data&&typeof data.error==='string');err.loginRequired=data?.loginRequired===true;throw err}return data}
+async function api(path,options={}){const opts={credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}};const res=await fetch(path,opts);let data=null;const ct=res.headers.get('content-type')||'';if(ct.includes('application/json')){try{data=await res.json()}catch{}}if(!res.ok){const err=new Error(data?.error||`HTTP ${res.status}`);err.status=res.status;err.serverError=Boolean(data&&typeof data.error==='string');err.loginRequired=data?.loginRequired===true;if(typeof data?.journalUnit==='string')err.journalUnit=data.journalUnit;throw err}return data}
 
 async function boot(){bind();try{await loadOverview();showApp()}catch(e){showLogin();if(e.status!==401){$('#login-error').textContent=e.message;$('#login-error').classList.remove('hidden')}}}
 function showLogin(){$('#login').classList.remove('hidden');$('#app').classList.add('hidden');setTimeout(()=>$('#login-pass').focus(),20)}
@@ -25,18 +27,39 @@ function bind(){
  $('#add-account').onclick=()=>openAccountModal()
  $('#modal-close').onclick=closeModal
  $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()})
- $('#restart-xray').onclick=restartXray;$('#load-logs').onclick=loadLogs;$('#download-logs').onclick=downloadLogs
+ $('#restart-xray').onclick=restartXray
+ $('#load-logs').onclick=loadLogs
+ $$('#log-service button').forEach(b=>b.onclick=()=>{
+  if(b.dataset.logService!==logService)void loadLogs(b.dataset.logService)
+ })
  $('#create-backup').onclick=createBackup
  setInterval(()=>{if(overviewPollingActive())void loadOverview(false,true)},10000)
  document.addEventListener('visibilitychange',()=>{if(overviewPollingActive())void loadOverview(false,true)})
 }
-function switchPage(page){const changed=state.page!==page;state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed){$('#app>main').scrollTop=0;window.scrollTo(0,0)}if(page==='accounts')void loadAccounts();if(page==='overview'||page==='xray')void loadOverview();if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
+function switchPage(page){const changed=state.page!==page;state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed)window.scrollTo(0,0);if(page==='accounts')void loadAccounts();if(page==='overview'||page==='xray')void loadOverview();if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
 
-async function loadOverview(manual=false,silent=false){try{const d=await api('/api/overview'),now=Date.now(),sys=d.system||{},prev=state.networkSample;state.overview=d;state.networkSample={t:now,rx:Number(sys.networkRx||0),tx:Number(sys.networkTx||0)};$('#hostname').textContent=sys.hostname||'Linux node';$('#uptime-days').textContent=Math.floor(Number(sys.uptimeSeconds||0)/86400);$('#uptime-text').textContent=fmtUptime(sys.uptimeSeconds);$('#server-os').textContent=`${sys.os||'Linux'} · ${d.accounts?.enabled||0} 个独立监听端口`;$('#cpu').textContent=`${Number(sys.cpuPercent||0).toFixed(1)}%`;$('#load').textContent=`load ${Number(sys.load1||0).toFixed(2)}`;$('#memory').textContent=`${fmtPercent(sys.memoryUsed,sys.memoryTotal)}%`;$('#memory-detail').textContent=`${fmtBytes(sys.memoryUsed)} / ${fmtBytes(sys.memoryTotal)}`;$('#disk').textContent=`${fmtPercent(sys.diskUsed,sys.diskTotal)}%`;$('#disk-detail').textContent=`${fmtBytes(sys.diskUsed)} / ${fmtBytes(sys.diskTotal)}`;$('#listeners').textContent=d.accounts?.enabled??0;$('#xray-version').textContent=sys.xrayVersion?`v${String(sys.xrayVersion).replace(/^v/,'')}`:'—';$('#xport-version').textContent=d.xportVersion||'—';$('#xray-desc').textContent=`代理核心 · ${d.accounts?.enabled||0} 个 inbound`;setServiceStatus(Boolean(sys.xrayActive));renderOverviewFacts(sys);if(prev){const sec=Math.max(.2,(now-prev.t)/1000),rx=Math.max(0,(Number(sys.networkRx||0)-prev.rx)/sec),tx=Math.max(0,(Number(sys.networkTx||0)-prev.tx)/sec);$('#rx-rate').textContent=fmtBytes(rx,true);$('#tx-rate').textContent=fmtBytes(tx,true);$('#traffic-total').textContent=fmtBytes(rx+tx,true)}if(manual)toast('服务器状态已刷新')}catch(e){if(e.status===401){showLogin();return}if(!silent)toast(e.message,true);throw e}}
+async function loadOverview(manual=false,silent=false){try{const d=await api('/api/overview'),now=Date.now(),sys=d.system||{},prev=state.networkSample;state.overview=d;state.networkSample={t:now,rx:Number(sys.networkRx||0),tx:Number(sys.networkTx||0)};$('#hostname').textContent=sys.hostname||'Linux node';$('#uptime-days').textContent=Math.floor(Number(sys.uptimeSeconds||0)/86400);$('#uptime-text').textContent=fmtUptime(sys.uptimeSeconds);$('#server-os').textContent=`${sys.os||'Linux'} · ${d.accounts?.enabled||0} 个独立监听端口`;$('#cpu').textContent=`${Number(sys.cpuPercent||0).toFixed(1)}%`;$('#load').textContent=`load ${Number(sys.load1||0).toFixed(2)}`;$('#memory').textContent=`${fmtPercent(sys.memoryUsed,sys.memoryTotal)}%`;$('#memory-detail').textContent=`${fmtBytes(sys.memoryUsed)} / ${fmtBytes(sys.memoryTotal)}`;$('#disk').textContent=`${fmtPercent(sys.diskUsed,sys.diskTotal)}%`;$('#disk-detail').textContent=`${fmtBytes(sys.diskUsed)} / ${fmtBytes(sys.diskTotal)}`;$('#listeners').textContent=d.accounts?.enabled??0;$('#xray-version').textContent=formatXrayVersion(sys.xrayVersion);$('#xport-version').textContent=d.xportVersion||'—';$('#xray-desc').textContent=`代理核心 · ${d.accounts?.enabled||0} 个 inbound`;setServiceStatus(Boolean(sys.xrayActive));renderOverviewFacts(sys);if(prev){const sec=Math.max(.2,(now-prev.t)/1000),rx=Math.max(0,(Number(sys.networkRx||0)-prev.rx)/sec),tx=Math.max(0,(Number(sys.networkTx||0)-prev.tx)/sec);$('#rx-rate').textContent=fmtBytes(rx,true);$('#tx-rate').textContent=fmtBytes(tx,true);$('#traffic-total').textContent=fmtBytes(rx+tx,true);plotNetworkRate(rx+tx)}if(manual)toast('服务器状态已刷新')}catch(e){if(e.status===401){showLogin();return}if(!silent)toast(e.message,true);throw e}}
+function plotNetworkRate(rate){
+ const samples=state.networkHistory
+ samples.push(Number.isFinite(rate)?Math.max(0,rate):0)
+ if(samples.length>30)samples.shift()
+ const values=samples.length===1?[samples[0],samples[0]]:samples
+ const max=Math.max(1,...values)
+ $('#network-sparkline').setAttribute('d',values.map((v,i)=>
+  (i?'L':'M')+(i*300/(values.length-1)).toFixed(1)+' '+(74-60*v/max).toFixed(1)).join(' '))
+}
+function formatPanelTime(value){
+ const d=new Date(value),pad=n=>String(n).padStart(2,'0')
+ if(!Number.isFinite(d.getTime()))return '—'
+ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 function formatBootTime(value){
  const n=Number(value||0)
- if(!n)return '—'
- try{return new Date(n).toLocaleString([], {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch{return '—'}
+ return n ? formatPanelTime(n) : '—'
+}
+function formatXrayVersion(value, fallback='—'){
+ const version=String(value||'').trim()
+ return version ? 'v'+version.replace(/^v/i,'') : fallback
 }
 
 function renderOverviewFacts(sys){
@@ -51,7 +74,7 @@ function renderOverviewFacts(sys){
  ]
  box.innerHTML=fields.map(([k,v])=>`<div class="server-fact${k==="IPv6 地址"?" is-ipv6":""}"><small>${esc(k)}</small><b title="${esc(v)}">${esc(v)}</b></div>`).join('')
 }
-function setServiceStatus(active){const a=$('#xray-status'),h=$('#health-xray');a.className=`status ${active?'ok':'bad'}`;a.innerHTML=`<i></i>${active?'运行中':'异常'}`;h.className=active?'ok-text':'bad-text';h.textContent=`● ${active?'正常':'异常'}`;$('#health-listeners').textContent=`${state.overview?.accounts?.enabled||0} / ${state.overview?.accounts?.total||0}`;$('#health-listeners').className='ok-text';$('#xray-page-status').textContent=active?'运行中':'异常';$('#xray-page-version').textContent=state.overview?.system?.xrayVersion?`Xray ${state.overview.system.xrayVersion}`:'版本未知';$('#xray-page-dot').style.background=active?'var(--green)':'var(--red)'}
+function setServiceStatus(active){const a=$('#xray-status'),h=$('#health-xray');a.className=`status ${active?'ok':'bad'}`;a.innerHTML=`<i></i>${active?'运行中':'异常'}`;h.className=active?'ok-text':'bad-text';h.textContent=`● ${active?'正常':'异常'}`;$('#health-listeners').textContent=`${state.overview?.accounts?.enabled||0} / ${state.overview?.accounts?.total||0}`;$('#health-listeners').className='ok-text';$('#xray-page-status').textContent=active?'运行中':'异常';$('#xray-page-version').textContent=state.overview?.system?.xrayVersion?`Xray ${formatXrayVersion(state.overview.system.xrayVersion)}`:'版本未知';$('#xray-page-dot').style.background=active?'var(--green)':'var(--red)'}
 
 async function loadAccounts(){try{const d=await api('/api/accounts');state.accounts=d.accounts||[];renderAccountsV3()}catch(e){if(e.status===401)showLogin();else toast(e.message,true)}}
 
@@ -116,10 +139,35 @@ async function restartXray(){
   toast('Xray 已重启并确认运行')
  }catch(err){toast('Xray 重启结果未确认：'+err.message,true)}
 }
-async function loadLogs(){try{const service=$('#log-service').value,lines=$('#log-lines').value,d=await api(`/api/logs?service=${encodeURIComponent(service)}&lines=${lines}`);$('#log-output').textContent=d.logs||'(无日志)'}catch(e){$('#log-output').textContent=e.message;toast(e.message,true)}}
-function downloadLogs(){const service=$('#log-service').value,lines=$('#log-lines').value;location.href=`/api/logs?service=${encodeURIComponent(service)}&lines=${lines}&download=1`}
+async function loadLogs(service=logService){
+ const output=$('#log-output'),download=$('#download-logs'),source=$('#log-source')
+ const previousService=logService
+ if(service==='xray'||service==='xport')logService=service
+ const showSource=unit=>{source.textContent=unit?`journalctl -u ${unit}`:'—'}
+ if(logService!==previousService)showSource('')
+ const request=++logRequest
+ const url=`/api/logs?service=${logService}&lines=${LOG_LINES}`
+ $('#log-limit').textContent=`· 最近 ${LOG_LINES} 行`
+ $$('#log-service button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.logService===logService)))
+ download.href=url+'&download=1'
+ output.setAttribute('aria-busy','true')
+ output.textContent='正在读取日志…'
+ try{
+  const data=await api(url)
+  if(request===logRequest){
+   showSource(data.journalUnit)
+   output.textContent=data.logs||'(无日志)'
+   // Scroll the log box only; leave the user's page position intact.
+   output.scrollTop=output.scrollHeight
+  }
+ }catch(e){
+  if(request===logRequest){showSource(e.journalUnit);output.textContent=e.message;toast(e.message,true)}
+ }finally{
+  if(request===logRequest)output.removeAttribute('aria-busy')
+ }
+}
 
-async function loadBackups(){try{const d=await api('/api/backups'),list=$('#backup-list'),arr=d.backups||[];if(!arr.length){list.innerHTML='<div class="empty small"><b>暂无手动备份</b></div>';return}list.innerHTML=arr.map(x=>`<div class="backup-row" data-name="${esc(x.name)}"><div class="backup-meta"><b title="${esc(x.name)}">${esc(x.name)}</b><small>${new Date(x.createdAt).toLocaleString()} · ${fmtBytes(x.size)}</small></div><div class="row-actions"><button class="icon-btn" data-act="download" title="下载备份" aria-label="下载备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></button><button class="icon-btn" data-act="restore" title="恢复备份" aria-label="恢复备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg></button><button class="icon-btn" data-act="delete" title="删除备份" aria-label="删除备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg></button></div></div>`).join('');$$('.backup-row').forEach(row=>row.onclick=e=>{const b=e.target.closest('button[data-act]');if(!b)return;const n=row.dataset.name;if(b.dataset.act==='download')location.href=`/api/backups/${encodeURIComponent(n)}/download`;if(b.dataset.act==='restore')void restoreBackup(n);if(b.dataset.act==='delete')void deleteBackup(n)})}catch(e){toast(e.message,true)}}
+async function loadBackups(){try{const d=await api('/api/backups'),list=$('#backup-list'),arr=d.backups||[];if(!arr.length){list.innerHTML='<div class="empty small"><b>暂无手动备份</b></div>';return}list.innerHTML=arr.map(x=>`<div class="backup-row" data-name="${esc(x.name)}"><div class="backup-meta"><b title="${esc(x.name)}">${esc(x.name)}</b><small>${formatPanelTime(x.createdAt)} · ${fmtBytes(x.size)}</small></div><div class="row-actions"><button class="icon-btn" data-act="download" title="下载备份" aria-label="下载备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></button><button class="icon-btn" data-act="restore" title="恢复备份" aria-label="恢复备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg></button><button class="icon-btn" data-act="delete" title="删除备份" aria-label="删除备份"><svg width="15" height="15" aria-hidden="true" focusable="false" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg></button></div></div>`).join('');$$('.backup-row').forEach(row=>row.onclick=e=>{const b=e.target.closest('button[data-act]');if(!b)return;const n=row.dataset.name;if(b.dataset.act==='download')location.href=`/api/backups/${encodeURIComponent(n)}/download`;if(b.dataset.act==='restore')void restoreBackup(n);if(b.dataset.act==='delete')void deleteBackup(n)})}catch(e){toast(e.message,true)}}
 async function readBackupsStrict(){
  const result=await api('/api/backups')
  if(!Array.isArray(result?.backups))throw new Error('备份列表返回格式异常')
@@ -157,7 +205,7 @@ async function createBackup(){
 async function restoreBackup(name){
  if(!await XportOperation.ask({
   title:'确认恢复备份',
-  detail:'恢复备份「'+name+'」？\n系统会先创建当前状态快照。恢复后需要重新登录。',
+  detail:'恢复备份「'+name+'」？\n恢复前会自动备份当前数据。恢复后请用备份中的管理员账号和密码重新登录。',
   confirmText:'确认恢复',danger:true
  }))return
  try{

@@ -389,7 +389,7 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockXrayAvailable=false
       return json({current:globalThis.__mockXrayVersion})
     }
-    if (path === '/api/xray/rollback' && method === 'GET') return json({current:globalThis.__mockXrayVersion,previous:'test',available:true})
+    if (path === '/api/xray/rollback' && method === 'GET') return json({current:globalThis.__mockXrayVersion,previous:globalThis.__mockRollbackPrevious||'test',available:true})
     if (path === '/api/xray/rollback' && method === 'POST') {
       globalThis.__mockXrayVersion='test'
       return json({current:'test'})
@@ -437,7 +437,16 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockBackups=globalThis.__mockBackups.filter(x=>x.name!==name)
       return json({ok:true})
     }
-    if (path === '/api/logs') return json({logs:'browser-log-ok'})
+    if (path === '/api/logs'){
+      const service=u.searchParams.get('service')
+      if(u.searchParams.get('lines')!=='300')return json({error:'unexpected log line count'},400)
+      const journalUnit=service==='xray'?'managed-xray-fixture.service':'xport.service'
+      if(service==='xport'&&globalThis.__mockSlowPanelLogs)
+        return new Promise(resolve=>{globalThis.__resolvePanelLogs=()=>resolve(json({logs:'stale panel log',journalUnit},200))})
+      if(globalThis.__mockJournalError)return json({error:'journal unavailable',journalUnit},502)
+      const logs='browser-log-ok '+service+(globalThis.__mockLongJournal?'\n'+('older\n'.repeat(295))+'newest':'')
+      return json({logs,journalUnit})
+    }
     if (path === '/api/xray/config' && method === 'PUT') {
       globalThis.__mockGlobalConfig=JSON.parse(init.body||'{}').config
       return json({config:globalThis.__mockGlobalConfig})
@@ -624,6 +633,13 @@ cat > "$TMP/__driver.js" <<'JS'
           throw new Error('summary values no longer share size and vertical alignment')
       }
       checkSummaryAlignment()
+      const accountList=document.querySelector('#accounts-list')
+      const groupedAccountRow=accountList.querySelector('.account-row')
+      const scrollOwner=document.querySelector('#app>main')
+      if(getComputedStyle(accountList).rowGap!=='0px'||getComputedStyle(groupedAccountRow).boxShadow!=='none')
+        throw new Error('accounts should use one shared card without per-row shadows or gaps')
+      if(getComputedStyle(scrollOwner).overflowY!=='visible'||document.scrollingElement!==document.documentElement)
+        throw new Error('the document must own the only page scrollbar')
       const checkTrafficSummary=(period,up,down,total)=>{
         if(document.querySelector('#sum-traffic-direction-label').textContent!==period+'上传 / 下载'||
            document.querySelector('#sum-traffic-label').textContent!==period+'流量'||
@@ -636,19 +652,20 @@ cat > "$TMP/__driver.js" <<'JS'
       const allPeriod=document.querySelector('#traffic-period [data-period="all"]')
       allPeriod.click()
       checkTrafficSummary('累计','↑ 300 B','↓ 590 B','890 B')
-      if(allPeriod.getAttribute('aria-pressed')!=='true'||!document.querySelector('#sum-traffic-coverage').hidden)
+      const trafficNote=document.querySelector('#traffic-note')
+      if(allPeriod.getAttribute('aria-pressed')!=='true'||!trafficNote.hidden)
         throw new Error('cumulative selection or complete coverage is wrong')
       checkSummaryAlignment()
       Object.assign(mock,{allTimeBytes:990})
       await loadAccounts()
       checkTrafficSummary('累计','↑ 300 B','↓ 590 B','990 B')
-      const coverage=document.querySelector('#sum-traffic-coverage')
-      if(coverage.hidden||!coverage.textContent.includes('100 B'))
-        throw new Error('legacy combined traffic gap is not disclosed')
+      if(document.querySelector('#sum-traffic-coverage')||trafficNote.hidden||
+         !trafficNote.dataset.tip.includes('100 B')||trafficNote.tabIndex!==0)
+        throw new Error('legacy combined traffic gap must be a tooltip only')
       Object.assign(mock,{allTimeBytes:890})
       document.querySelector('#traffic-period [data-period="month"]').click()
       checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
-      if(!coverage.hidden) throw new Error('lifetime gap leaked into monthly summary')
+      if(!trafficNote.hidden) throw new Error('lifetime gap leaked into monthly summary')
       document.querySelector('.traffic-account').click()
       await waitForTextContains('#account-traffic-detail','未记录')
       if(!document.querySelector('#account-traffic-detail').textContent.includes('自开始记录日起'))
@@ -1383,6 +1400,15 @@ cat > "$TMP/__driver.js" <<'JS'
       const priorRules=globalThis.__fwMutationCalls||0
       document.querySelector('#fw-add').click()
       const firewallAdd=await waitFor('#fw-add-dialog[open]')
+      const focusedPort=firewallAdd.querySelector('#fw-add-port')
+      if(document.activeElement!==focusedPort||getComputedStyle(focusedPort).outlineStyle!=='none'||
+         getComputedStyle(focusedPort).boxShadow==='none')
+        throw new Error('firewall port focus must use the panel ring')
+      firewallAdd.querySelector('#fw-add-close').click()
+      if(firewallAdd.open||(globalThis.__fwMutationCalls||0)!==priorRules)
+        throw new Error('close button must dismiss without a firewall write')
+      document.querySelector('#fw-add').click()
+      await waitFor('#fw-add-dialog[open]')
       firewallAdd.querySelector('#fw-add-port').value='53341'
       firewallAdd.querySelector('#fw-add-policy').value='allow'
       firewallAdd.querySelector('#fw-confirm-add').click()
@@ -1398,6 +1424,24 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('firewall add progress did not close after status refresh')
       globalThis.__fwConfirmResult=false
 
+      const fwAccount=document.querySelector('#fw-rows [data-fw-account="1"]')?.closest('.fw-account-cell')
+      if(fwAccount?.querySelector('small')?.textContent!=='Xray · VLESS')
+        throw new Error('firewall linked account should render the Xray prefix only once')
+      const sourceChips=[...document.querySelectorAll('#fw-rows .fw-source')]
+      if(sourceChips.length===0||!sourceChips.every(c=>['外部','X-port'].includes(c.textContent)&&c.title.includes('firewalld')))
+        throw new Error('firewall source chips should keep verbose backend details only in the title')
+      for(const badge of document.querySelectorAll('#fw-rows .fw-source, #fw-rows .fw-policy')){
+        const range=document.createRange()
+        range.selectNodeContents(badge)
+        if(badge.scrollWidth>badge.clientWidth+1||
+           badge.getBoundingClientRect().right>badge.closest('td').getBoundingClientRect().right+1||
+           range.getClientRects().length!==1)
+          throw new Error('firewall badge must fit on one line: '+badge.textContent)
+      }
+      const sampleTime=Date.UTC(2026,10,24,13,30)
+      if(formatBootTime(0)!=='—'||formatBootTime(sampleTime)!==formatPanelTime(sampleTime)||
+         formatXrayVersion('26.10.31')!=='v26.10.31'||formatXrayVersion('v26.10.31')!=='v26.10.31')
+        throw new Error('Xray display versions and overview time must share the panel format')
       const oldTheme=document.documentElement.dataset.theme
       document.documentElement.dataset.theme='light'
       const chip=document.querySelector('#fw-rows .fw-source')
@@ -1569,9 +1613,62 @@ cat > "$TMP/__driver.js" <<'JS'
       // Each action below must read back its persisted state.
       globalThis.__fwConfirmResult=true
       document.querySelector('#nav [data-page="xray"]').click()
+      const runtimeFont=getComputedStyle(document.querySelector('#xray-page-version')).fontFamily
+      if(runtimeFont!==getComputedStyle(document.querySelector('#xray-page-status')).fontFamily||
+         document.querySelector('.geodata-panel .xray-update-note'))
+        throw new Error('Xray version font or GeoData recurring copy diverged')
+      const logOutput=document.querySelector('#log-output')
+      const xrayLog=document.querySelector('[data-log-service="xray"]')
+      const panelLog=document.querySelector('[data-log-service="xport"]')
+      const downloadedService=()=>new URL(document.querySelector('#download-logs').href).searchParams.get('service')
+      const shownSource=()=>document.querySelector('#log-source').textContent
       await loadLogs()
-      if(!document.querySelector('#log-output').textContent.includes('browser-log-ok'))
-        throw new Error('Xray log refresh did not update the visible log')
+      if(!logOutput.textContent.includes('browser-log-ok xray')||downloadedService()!=='xray'||xrayLog.getAttribute('aria-pressed')!=='true'||
+         shownSource()!=='journalctl -u managed-xray-fixture.service')
+        throw new Error('Xray must be selected and match the shown logs and download')
+      const logMeta=document.querySelector('.log-meta')
+      if(logMeta.nextElementSibling!==logOutput||logMeta.querySelector('details')||
+         document.querySelector('#log-limit').textContent!=='· 最近 300 行'||logMeta.textContent.includes('/log/journal/'))
+        throw new Error('show only the current command and line limit directly above the log')
+      globalThis.__mockLongJournal=true
+      const beforeLogScroll=window.scrollY
+      await loadLogs('xray')
+      if(logOutput.scrollHeight<=logOutput.clientHeight||
+         Math.abs(logOutput.scrollHeight-logOutput.clientHeight-logOutput.scrollTop)>2||window.scrollY!==beforeLogScroll)
+        throw new Error('long journal must scroll to its newest entry without moving the page')
+      logOutput.scrollTop=0
+      panelLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      if(logOutput.scrollTop<=0||!logOutput.textContent.trimEnd().endsWith('newest')||window.scrollY!==beforeLogScroll)
+        throw new Error('switching service must keep the newest journal entry in view')
+      logOutput.scrollTop=0
+      document.querySelector('#load-logs').click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      if(logOutput.scrollTop<=0||window.scrollY!==beforeLogScroll)
+        throw new Error('manual refresh must scroll only the log view to its newest entry')
+      globalThis.__mockLongJournal=false
+      if(panelLog.getAttribute('aria-pressed')!=='true'||xrayLog.getAttribute('aria-pressed')!=='false'||downloadedService()!=='xport'||
+         shownSource()!=='journalctl -u xport.service')
+        throw new Error('switching to X-port must update the log source and download')
+      document.querySelector('#load-logs').click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      xrayLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xray')
+      globalThis.__mockSlowPanelLogs=true
+      panelLog.click()
+      xrayLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xray')
+      globalThis.__resolvePanelLogs()
+      await sleep(15)
+      globalThis.__mockSlowPanelLogs=false
+      if(logOutput.textContent!=='browser-log-ok xray'||downloadedService()!=='xray'||shownSource()!=='journalctl -u managed-xray-fixture.service')
+        throw new Error('a late response must not overwrite the selected log source')
+      globalThis.__mockJournalError=true
+      await loadLogs('xport')
+      if(logOutput.textContent!=='journal unavailable'||shownSource()!=='journalctl -u xport.service')
+        throw new Error('the real log source should remain visible even when journal read fails')
+      globalThis.__mockJournalError=false
+      await loadLogs('xray')
       const restarts=globalThis.__mockXrayRestartCalls
       await restartXray()
       if(globalThis.__mockXrayRestartCalls!==restarts+1)
@@ -1581,7 +1678,14 @@ cat > "$TMP/__driver.js" <<'JS'
       await updateXray()
       if(globalThis.__mockXrayVersion!=='test-next')
         throw new Error('Xray update did not confirm target running version')
+      globalThis.__mockRollbackPrevious=globalThis.__mockXrayVersion
       await checkXrayRollback()
+      if(hasXrayRollbackTarget({available:true,current:'v26.10.31',previous:'26.10.31'})||!document.querySelector('#xray-page-rollback').hidden||!document.querySelector('#xray-page-rollback').disabled)
+        throw new Error('same-version Xray rollback should not be offered')
+      globalThis.__mockRollbackPrevious=''
+      await checkXrayRollback()
+      if(document.querySelector('#xray-page-rollback').hidden)
+        throw new Error('a distinct prior Xray version must remain available')
       await rollbackXray()
       if(globalThis.__mockXrayVersion!=='test')
         throw new Error('Xray rollback did not confirm prior running version')
@@ -1591,6 +1695,16 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockGeodataCurrent!=='test-next')
         throw new Error('GeoData update did not confirm persisted version')
       const configEditor=await waitFor('#xray-global-config')
+      const configScope=document.getElementById('xray-global-help')
+      const applyNote=document.getElementById('xray-global-apply-note')
+      const descriptions=configEditor.getAttribute('aria-describedby').split(/\s+/)
+      if(getComputedStyle(configEditor).resize!=='none'||
+         ![configScope,applyNote].every(node=>node&&descriptions.includes(node.id))||
+         !['routing','dns','outbounds','policy','「账号」页'].every(x=>configScope.textContent.includes(x))||
+         !['会被移除','重启 Xray'].every(x=>applyNote.textContent.includes(x))||
+         applyNote.closest('.global-config-actions')!==document.querySelector('#save-xray-global').closest('.global-config-actions')||
+         !(configEditor.compareDocumentPosition(applyNote)&Node.DOCUMENT_POSITION_FOLLOWING))
+        throw new Error('the Xray editor must separate its scope from the apply behavior near the footer')
       await loadGlobalXrayConfigV11(false)
       const altered={routing:{rules:[]},dns:{},outbounds:[],policy:{}}
       configEditor.value=JSON.stringify(altered)
@@ -1607,7 +1721,7 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('formatting invalid JSON must preserve the draft and explain the error')
       if(!document.querySelector('.xray-runtime #restart-xray') ||
          document.querySelector('#page-system .system-maintenance') ||
-         !document.querySelector('#settings-form .system-listen-note') ||
+         !document.querySelector('#settings-form .form-actions .system-listen-note + button[aria-describedby="system-listen-note"]') ||
          document.querySelectorAll('.services .service-icon svg').length!==2 ||
          !document.querySelector('.health-panel .health-icon svg'))
         throw new Error('expected overview icons, Xray runtime controls and focused system settings')
@@ -1636,12 +1750,41 @@ cat > "$TMP/__driver.js" <<'JS'
       if(document.querySelectorAll('.brand .brand-mark > svg circle').length!==2 ||
          !document.querySelector('#page-overview .overview-primary > .traffic-panel') ||
          !document.querySelector('#page-overview .overview-secondary > .services') ||
-         !document.querySelector('#page-firewall .panel.fw-stats > .fw-stat:nth-child(4)') ||
+         !document.querySelector('#page-firewall .summary-strip > div:nth-child(4) > #fw-warn-count') ||
          !document.querySelector('#page-xray .xray-layout > .geodata-panel') ||
          !document.querySelector('#page-system .system-support > #xport-self-update') ||
          !document.querySelector('#credentials-form').elements.namedItem('newPassword') ||
          document.querySelector('#settings-form').elements.namedItem('newPassword'))
         throw new Error('panel layout moved or removed a required control')
+      const statStyles=(page)=>{
+        const strip=document.querySelector('#page-'+page+' .summary-strip')
+        return [strip,strip.firstElementChild,strip.querySelector('small'),strip.querySelector('b')]
+          .map((node,i)=>{
+            const css=getComputedStyle(node)
+            const keys=[['padding','borderRadius','backgroundImage','marginBottom'],
+              ['padding','display','rowGap','borderInlineEndWidth'],
+              ['fontSize','color'],['fontSize','lineHeight','fontWeight','fontVariantNumeric']]
+            return keys[i].map(key=>css[key])
+          })
+      }
+      if(JSON.stringify(statStyles('accounts'))!==JSON.stringify(statStyles('firewall')))
+        throw new Error('Firewall and Accounts must use the same metrics strip styling')
+      if(document.querySelector('#page-firewall .summary-strip #traffic-period'))
+        throw new Error('Account traffic period control must not leak to Firewall')
+      const chartPath=document.querySelector('#network-sparkline')
+      const previousChartPath=chartPath.getAttribute('d'), previousChartSamples=state.networkHistory
+      state.networkHistory=[]
+      plotNetworkRate(0); plotNetworkRate(0)
+      if(chartPath.getAttribute('d')!=='M0.0 74.0 L300.0 74.0')
+        throw new Error('idle network should draw a flat baseline')
+      plotNetworkRate(2048)
+      if(!chartPath.getAttribute('d').endsWith('L300.0 14.0'))
+        throw new Error('nonzero measured network rate should produce a real point')
+      state.networkHistory=previousChartSamples
+      chartPath.setAttribute('d',previousChartPath)
+      if(!document.querySelector('#page-firewall .page-head #fw-engine-state')||
+         !document.querySelector('#page-firewall .page-head #fw-backend'))
+        throw new Error('firewall backend and state belong in the header')
       const headerIcons=['refresh-overview','fw-refresh','export-accounts','add-account','fw-add']
       if(headerIcons.some(id=>{
         const btn=document.getElementById(id),svg=btn.querySelector('svg[aria-hidden="true"]')
@@ -1652,6 +1795,35 @@ cat > "$TMP/__driver.js" <<'JS'
       const primaryIds=['add-account','fw-add','xray-page-do-update','update-geodata','create-backup','save-xray-global']
       for(const [theme,color] of [['light','rgb(15, 118, 110)'],['dark','rgb(22, 119, 111)']]){
         applyTheme(theme)
+        const normalActions=['#refresh-overview','#fw-refresh','#export-accounts','#add-account','#fw-add',
+          '#xray-page-check','#check-geodata','#restart-xray','#restart-xport','#create-backup',
+          '#settings-form button[type=submit]','#credentials-form button[type=submit]','#fw-confirm-add']
+        for(const selector of normalActions){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontSize!=='12px'||parseFloat(cfg.minHeight)<38||cfg.borderRadius!=='8px')
+            throw new Error('inconsistent standard button: '+selector)
+        }
+        for(const selector of ['#load-logs','#download-logs','#fw-rows .fw-actions .btn']){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontSize!=='11px'||cfg.minHeight!=='34px')
+            throw new Error('inconsistent compact button: '+selector)
+        }
+        const family=getComputedStyle(document.body).fontFamily
+        for(const selector of ['#settings-form input','#credentials-form input','#fw-add-dialog input:not([type=hidden])','#fw-add-dialog select']){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontFamily!==family||cfg.fontSize!=='13px')
+            throw new Error('inconsistent standard field: '+selector)
+        }
+        const health=document.querySelector('.health-panel'),healthXray=document.querySelector('#health-xray')
+        const normal=getComputedStyle(health.querySelector('.ok-text')).color
+        const oldHealthClass=healthXray.className
+        healthXray.className='bad-text'
+        const abnormal=getComputedStyle(healthXray).color
+        healthXray.className=oldHealthClass
+        if(theme==='light'&&(normal!=='rgb(15, 118, 110)'||abnormal!=='rgb(180, 35, 24)'))
+          throw new Error('light health status must use readable normal and abnormal colors')
+        if(theme==='dark'&&(normal==='rgb(15, 118, 110)'||abnormal==='rgb(180, 35, 24)'))
+          throw new Error('light health overrides must not alter dark health status')
         for(const id of primaryIds){
           const button=document.getElementById(id),disabled=button.disabled
           button.disabled=false
@@ -1663,9 +1835,9 @@ cat > "$TMP/__driver.js" <<'JS'
       applyTheme(buttonTheme)
       if(innerWidth>=701){
         const main=document.querySelector('#app>main'), sidebar=document.querySelector('#app>.sidebar')
-        if(getComputedStyle(main).overflowY!=='auto'||Math.abs(main.getBoundingClientRect().bottom-sidebar.getBoundingClientRect().bottom)>1||
-           document.documentElement.scrollHeight>innerHeight+1||main.scrollTop!==0)
-          throw new Error('desktop panel must scroll independently and reset on navigation')
+        if(getComputedStyle(main).overflowY!=='visible'||getComputedStyle(sidebar).position!=='sticky'||
+           main.scrollTop!==0||window.scrollY!==0)
+          throw new Error('desktop must keep a sticky sidebar and reset native scroll on navigation')
       }
       if(innerWidth>=1281){
         const rect=sel=>document.querySelector('#page-overview '+sel).getBoundingClientRect()
@@ -1706,11 +1878,20 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockBackupCalls!==backupBefore+1||
          !document.querySelector('#backup-list .backup-row'))
         throw new Error('backup creation did not persist and render its identity')
+      if(innerWidth>950){
+        const left=settingsForm.closest('.system-config').getBoundingClientRect()
+        const right=credentialForm.closest('.system-credentials').getBoundingClientRect()
+        if(Math.abs(left.bottom-right.bottom)>1)
+          throw new Error('system columns must end at the same edge even with one backup')
+      }
       // Real rendered backup rows previously kept dark-theme filename colors
       // after switching to light mode. Check readable metadata and contrast.
       const savedBackupTheme=document.documentElement.dataset.theme
       const backupFilename=await waitFor('#backup-list .backup-row b')
       const backupMetadata=await waitFor('#backup-list .backup-row small')
+      if(formatPanelTime(new Date(2026,10,28,21,0))!=='2026-11-28 21:00'||
+         !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · /.test(backupMetadata.textContent))
+        throw new Error('backup dates must use 24-hour YYYY-MM-DD HH:mm formatting')
       const bg=document.querySelector('#backup-list .backup-row')
       const backupList=document.querySelector('#backup-list')
       if(backupFilename.title!==backupFilename.textContent||getComputedStyle(backupFilename).whiteSpace!=='nowrap'||

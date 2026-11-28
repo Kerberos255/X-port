@@ -70,7 +70,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
 	text, err := ops.Journal(unit, lines)
 	if err != nil {
-		writeError(w, 502, err.Error())
+		writeJSON(w, 502, map[string]any{"error": err.Error(), "journalUnit": unit})
 		return
 	}
 	if r.URL.Query().Get("download") == "1" {
@@ -79,7 +79,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(text))
 		return
 	}
-	writeJSON(w, 200, map[string]any{"service": service, "logs": text})
+	writeJSON(w, 200, map[string]any{"service": service, "journalUnit": unit, "logs": text})
 }
 
 func (s *Server) restartXray(w http.ResponseWriter, r *http.Request) {
