@@ -1,0 +1,79 @@
+name: Candidate installer and terminal lifecycle
+on:
+  push:
+    branches: [qa/install-lifecycle-20261128]
+
+permissions:
+  contents: read
+
+jobs:
+  install-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Fresh candidate install, authenticated panel and terminal lifecycle
+        run: |
+          set -Eeuo pipefail
+          for path in /etc/x-port /usr/local/x-port /usr/local/bin/xport /etc/systemd/system/xport.service /etc/systemd/system/xport-xray.service; do
+            if test -e "$path" || test -L "$path"; then echo "Not a fresh runner: $path"; exit 1; fi
+          done
+          trap 'sudo journalctl -u xport.service -u xport-xray.service -n 50 --no-pager || true' ERR
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/xport-candidate" ./cmd/xport
+          export XPORT_ADMIN_PASSWORD
+          XPORT_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$XPORT_ADMIN_PASSWORD"
+          PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+          BASE="http://127.0.0.1:$PORT"
+          sudo env XPORT_BINARY="$RUNNER_TEMP/xport-candidate" XPORT_LISTEN="127.0.0.1:$PORT" \
+            XPORT_ADMIN_PASSWORD="$XPORT_ADMIN_PASSWORD" bash scripts/install.sh
+          cmp "$RUNNER_TEMP/xport-candidate" /usr/local/bin/xport
+          ready() { curl --fail --silent --retry 15 --retry-delay 1 --retry-connrefused --max-time 2 "$BASE/api/xport/version" >/dev/null; }
+          active() { sudo systemctl is-active --quiet xport.service && sudo systemctl is-active --quiet xport-xray.service; }
+          enabled() { sudo systemctl is-enabled --quiet xport.service && sudo systemctl is-enabled --quiet xport-xray.service; }
+          ready
+          active
+          enabled
+          python3 -c 'import json,os;print(json.dumps(dict(username="admin",password=os.environ["XPORT_ADMIN_PASSWORD"])))' |
+            curl -fsS -c "$RUNNER_TEMP/qa.cookie" -H 'Content-Type: application/json' --data-binary @- "$BASE/api/login" >/dev/null
+          curl -fsS -b "$RUNNER_TEMP/qa.cookie" -H "Origin: $BASE" -H 'Content-Type: application/json' \
+            --data '{}' "$BASE/api/backups" > "$RUNNER_TEMP/qa.backup.json"
+          BACKUP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$RUNNER_TEMP/qa.backup.json")"
+          test -n "$BACKUP"
+          curl -fsS -b "$RUNNER_TEMP/qa.cookie" "$BASE/api/backups/$BACKUP/download" | gzip -t
+          echo "PASS: exact candidate installed, authenticated, and exported a readable backup"
+          sudo xport status
+          sudo xport logs xport >/dev/null
+          sudo xport logs xray >/dev/null
+          sudo xport autostart off
+          test "$(sudo systemctl is-enabled xport.service 2>/dev/null || true)" = disabled
+          test "$(sudo systemctl is-enabled xport-xray.service 2>/dev/null || true)" = disabled
+          sudo xport autostart on
+          enabled
+          sudo xport restart-xray
+          active
+          sudo xport restart
+          ready
+          active
+          sudo xport stop
+          if sudo systemctl is-active --quiet xport.service || sudo systemctl is-active --quiet xport-xray.service; then
+            echo "manager stop did not stop both units"; exit 1
+          fi
+          sudo xport start
+          ready
+          active
+          sudo xport repair
+          active
+          enabled
+          echo "PASS: status, logs, autostart, restart, stop/start and repair"
+          printf 'UNINSTALL\nn\n' | sudo xport uninstall
+          test ! -e /usr/local/bin/xport
+          test ! -e /etc/systemd/system/xport.service
+          test ! -e /etc/systemd/system/xport-xray.service
+          sudo test -f /etc/x-port/xport.db
+          sudo test -f "/etc/x-port/backups/$BACKUP"
+          echo "PASS: uninstall removed services and preserved database and backup"
