@@ -1,7 +1,7 @@
 /* Account editor layout and responsive controls. */
 .field-label{display:inline-flex;align-items:baseline;gap:3px;width:max-content}.required-mark{display:inline;color:#ff9a75!important;font-size:inherit!important;line-height:1!important}
 .account-editor-footer{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:18px;position:sticky;bottom:-24px;z-index:4;margin:18px -24px -24px;padding:18px 24px 24px;border-top:1px solid var(--line);background:linear-gradient(180deg,rgba(13,19,31,.96),#0d131f 36%);box-shadow:0 -12px 24px rgba(5,9,15,.18)}
-.editor-policies{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.editor-policy{display:inline-flex!important;align-items:center;gap:8px!important;font-size:11px!important;cursor:pointer}.editor-policy>input{position:absolute;opacity:0;pointer-events:none}.editor-policy-track{position:relative;width:42px;height:24px;border-radius:999px;background:#2d3a4d;border:1px solid rgba(126,154,190,.28);transition:.18s;flex:0 0 auto}.editor-policy-track i{position:absolute;width:16px;height:16px;left:3px;top:3px;border-radius:50%;background:#e8f0f8;transition:.18s}.editor-policy>input:checked+.editor-policy-track{background:#1ba892;border-color:#4ed5c0}.editor-policy>input:checked+.editor-policy-track i{left:21px;background:#fff}.editor-actions{display:flex;gap:9px;margin-left:auto}.editor-actions .btn{min-width:86px}.editor-actions .btn.primary{min-width:116px}
+.editor-policies{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.editor-policy{display:inline-flex!important;align-items:center;gap:8px!important;font-size:11px!important;cursor:pointer}.editor-policy-control>input{position:absolute;opacity:0;pointer-events:none}.editor-policy-track{position:relative;width:42px;height:24px;border-radius:999px;background:#2d3a4d;border:1px solid rgba(126,154,190,.28);transition:.18s;flex:0 0 auto}.editor-policy-track i{position:absolute;width:16px;height:16px;left:3px;top:3px;border-radius:50%;background:#e8f0f8;transition:.18s}.editor-policy-control>input:checked+.editor-policy-track{background:#1ba892;border-color:#4ed5c0}.editor-policy-control>input:checked+.editor-policy-track i{left:21px;background:#fff}.editor-actions{display:flex;gap:9px;margin-left:auto}.editor-actions .btn{min-width:86px}.editor-actions .btn.primary{min-width:116px}
 .account-toggle{overflow:hidden!important;display:flex!important;align-items:center!important}.account-toggle::after{content:none!important}.account-toggle-state{position:absolute;top:50%;transform:translateY(-50%);font-size:9px;font-weight:800;line-height:1;pointer-events:none;right:7px;color:#9eabba}.account-toggle.on .account-toggle-state{left:8px;right:auto;color:#effffc}
 .expert-section-title small,.expert-note,.expert-actions{display:none!important}
 .server-details{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:0 0 16px;border-bottom:1px solid var(--line);margin-bottom:2px}.server-detail{min-width:0;padding:9px 10px;border:1px solid rgba(128,157,197,.08);border-radius:9px;background:rgba(0,0,0,.08)}.server-detail small{display:block;font-size:9px;color:#687991;margin-bottom:3px}.server-detail b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.server-detail.wide{grid-column:span 2}
@@ -291,4 +291,81 @@ html[data-theme="light"] .status.bad {color:#9c3647}
     justify-content:flex-end;
     padding-top:2px;
   }
+}
+
+/* Account traffic is separate from the quota counter. */
+#page-accounts .summary-strip>div{display:grid;grid-template-rows:26px auto;align-content:start;row-gap:3px;min-width:0}
+#page-accounts .summary-strip small{margin:0;align-self:center}
+#page-accounts .summary-strip>div>b{font-size:16px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums}
+#page-accounts #sum-traffic{display:flex;flex-wrap:wrap;column-gap:8px}
+#sum-traffic-coverage{font-size:11px;margin:0 0 12px}
+#page-accounts #sum-traffic>span{white-space:nowrap}
+.summary-traffic-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+#page-accounts #traffic-period{display:inline-flex;flex:none;gap:1px;padding:1px;border:1px solid var(--line);border-radius:7px;background:rgba(126,155,191,.08)}
+#traffic-period button{min-height:22px;border:0;background:none;color:var(--soft);border-radius:5px;padding:1px 5px;cursor:pointer;font:inherit;font-size:11px;font-weight:600;line-height:1.2;white-space:nowrap}
+#traffic-period button[aria-pressed="true"]{background:rgba(93,224,219,.14);color:var(--cyan)}
+html[data-theme="light"] #traffic-period button[aria-pressed="true"]{background:#e1f4f0;color:#0c7064}
+@media(max-width:700px){#page-accounts .summary-strip>div>b{font-size:15px}}
+#page-accounts .account-row>.traffic-account{display:grid;text-align:left;gap:2px;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;cursor:pointer;font:inherit}
+#page-accounts .traffic-account:is(:hover,:focus-visible){border-color:var(--line)}
+#page-accounts .traffic-account .mini-bar{display:block}
+.traffic-history{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
+.traffic-history th,.traffic-history td{padding:6px;text-align:right;border-bottom:1px solid var(--line)}
+.traffic-history th:first-child{text-align:left}
+.traffic-history small{color:var(--muted)}
+#modal .editor-policy{cursor:default}
+#modal .editor-policy-control{display:inline-flex;gap:0;cursor:pointer;position:relative}
+.editor-policy input:disabled+.editor-policy-track{opacity:.45;cursor:not-allowed}
+@media(min-width:701px) and (max-width:1100px){
+ #page-accounts .account-row>.traffic-account{order:8;grid-column:1/-1}
+ #page-accounts .traffic-account .mini-bar{max-width:280px}
+}
+
+/* Keep the account switch and its actions together at every breakpoint. */
+#page-accounts .account-actions{align-items:center;justify-content:flex-end;gap:8px;order:9}
+.account-switch-slot{display:flex;align-items:center;padding-inline-end:9px;position:relative}
+.account-switch-slot::after{content:"";position:absolute;inset-inline-end:0;top:4px;bottom:4px;border-inline-end:1px solid var(--line)}
+.account-action-buttons{display:flex;align-items:center;gap:1px}
+.account-action{position:relative;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--soft);cursor:pointer}
+.account-action:is(:hover,:focus-visible){background:rgba(124,155,197,.13);color:var(--text,#eaf1fb)}
+html[data-theme="light"] .account-action:is(:hover,:focus-visible){color:#243e58}
+.account-action[data-act="delete"]{color:#ee8894}
+html[data-theme="light"] .account-action[data-act="delete"]{color:#a62f46}
+#page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#ff9fa9;background:rgba(238,124,137,.14)}
+html[data-theme="light"] #page-accounts .account-action[data-act="delete"]:is(:hover,:focus-visible){color:#a62f46}
+.account-action:disabled{opacity:.4;cursor:default}
+.account-action:is(:hover,:focus-visible):not(:disabled)::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);padding:4px 7px;border-radius:6px;background:#111c2d;color:#f4f7fb;font-size:11px;line-height:1.2;white-space:nowrap;pointer-events:none}
+.account-action:last-child::after{left:auto!important;right:0;transform:none!important}
+@media(min-width:1101px){
+ #page-accounts .account-row{grid-template-columns:minmax(120px,1.25fr) 54px 58px minmax(92px,.8fr) minmax(111px,1fr) 57px auto}
+}
+@media(max-width:1100px){#page-accounts .account-actions{grid-column:1/-1}}
+@media(max-width:700px){
+ .account-action{width:34px;height:36px}
+}
+
+/* Account policies and transport parameters have independent grids. */
+.quota-card{display:grid;gap:6px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(126,155,191,.06)}
+.quota-card-heading{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.quota-card-heading h3{margin:0;font-size:13px}
+.quota-mode{padding:2px 7px;border:1px solid var(--line);border-radius:6px;font-size:11px;line-height:1.4;color:var(--soft);white-space:nowrap}
+.quota-card[data-mode="monthly"] .quota-mode{color:var(--green);background:rgba(34,171,144,.12)}
+.quota-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;min-width:0}
+.quota-controls>label{display:grid;gap:6px;min-width:0}
+#account-form .quota-controls input,#account-form #proto-fields :is(#network-select,#security-select,select[name="flow"]){height:44px;box-sizing:border-box;min-width:0;width:100%}
+.quota-reset-control{display:flex;align-items:center;box-sizing:border-box;min-height:40px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(126,155,191,.045)}
+.quota-reset-control>.editor-policy{width:100%;justify-content:space-between;flex-direction:row-reverse;white-space:normal}
+.quota-card[data-mode="unlimited"] .quota-reset-control{background:rgba(126,155,191,.08)}
+#proto-fields>.protocol-config-grid + .protocol-auth-only-grid{margin-top:12px}
+#proto-fields .transport-service{grid-column:1/-1}
+html[data-theme="light"] .quota-card{background:#f1f6fa}
+html[data-theme="light"] .quota-reset-control{background:#fff}
+html[data-theme="light"] .quota-card[data-mode="monthly"] .quota-mode{color:#0d7665;background:#e4f6f1}
+html[data-theme="light"] #account-form :is(.quota-controls>label,.quota-reset-control>.editor-policy){color:#52647b!important}
+html[data-theme="light"] .quota-card[data-mode="unlimited"] .quota-reset-control{background:#e8edf3}
+@media(min-width:701px){
+ #proto-fields.has-vision-flow>.protocol-config-grid,#proto-fields>.auth-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:700px){
+ .quota-controls{grid-template-columns:minmax(0,1fr)}
 }

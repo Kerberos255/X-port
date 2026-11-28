@@ -15,6 +15,7 @@ type Snapshot struct {
 	Accounts  []model.Account   `json:"accounts"`
 	Admins    []model.Admin     `json:"admins"`
 	Settings  map[string]string `json:"settings"`
+	MonthlyTraffic []MonthlyTraffic `json:"monthlyTraffic,omitempty"`
 }
 
 type TrafficDelta struct {
@@ -80,7 +81,12 @@ func (s *Store) ResetTraffic(id int64) error {
 }
 
 func (s *Store) Admins() ([]model.Admin, error) {
-	rows, err := s.db.Query(`SELECT username,password_hash FROM admins ORDER BY username`)
+	return scanAdmins(s.db.Query(allAdminsQuery))
+}
+
+const allAdminsQuery = `SELECT username,password_hash FROM admins ORDER BY username`
+
+func scanAdmins(rows *sql.Rows, err error) ([]model.Admin, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +103,12 @@ func (s *Store) Admins() ([]model.Admin, error) {
 }
 
 func (s *Store) Settings() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT key,value FROM settings ORDER BY key`)
+	return scanSettings(s.db.Query(allSettingsQuery))
+}
+
+const allSettingsQuery = `SELECT key,value FROM settings ORDER BY key`
+
+func scanSettings(rows *sql.Rows, err error) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -114,19 +125,25 @@ func (s *Store) Settings() (map[string]string, error) {
 }
 
 func (s *Store) Snapshot() (Snapshot, error) {
-	accounts, err := s.Accounts()
+	tx, err := s.db.Begin()
+	if err != nil { return Snapshot{}, err }
+	defer tx.Rollback()
+	accounts, err := scanAccounts(tx.Query(allAccountsQuery))
 	if err != nil {
 		return Snapshot{}, err
 	}
-	admins, err := s.Admins()
+	admins, err := scanAdmins(tx.Query(allAdminsQuery))
 	if err != nil {
 		return Snapshot{}, err
 	}
-	settings, err := s.Settings()
+	settings, err := scanSettings(tx.Query(allSettingsQuery))
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Version: 1, CreatedAt: time.Now().UnixMilli(), Accounts: accounts, Admins: admins, Settings: settings}, nil
+	history, err := monthlyRows(tx.Query(allMonthlyTrafficQuery))
+	if err != nil { return Snapshot{}, err }
+	if err = tx.Commit(); err != nil { return Snapshot{}, err }
+	return Snapshot{Version: 1, CreatedAt: time.Now().UnixMilli(), Accounts: accounts, Admins: admins, Settings: settings, MonthlyTraffic: history}, nil
 }
 
 func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
@@ -167,6 +184,7 @@ func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
 			return err
 		}
 	}
+	if err := restoreMonthlyTraffic(tx, snapshot.MonthlyTraffic); err != nil { return err }
 	return tx.Commit()
 }
 
@@ -185,11 +203,11 @@ func insertAccountsTx(tx *sql.Tx, accounts []model.Account) error {
 		var q string
 		var args []any
 		if a.ID > 0 {
-			q = `INSERT INTO accounts(id,name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-			args = []any{a.ID, a.Name, a.Enabled, a.DisabledReason, a.Listen, a.Port, a.Protocol, a.SettingsJSON, a.StreamSettingsJSON, a.SniffingJSON, a.Tag, a.UpBytes, a.DownBytes, a.QuotaBytes, a.AllTimeBytes, a.ExpiryTime, a.MonthlyReset, a.LastMonthlyReset, a.CreatedAt, a.UpdatedAt}
+			q = `INSERT INTO accounts(id,name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,traffic_key,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,COALESCE(NULLIF(?, ''),lower(hex(randomblob(16)))),?,?,?,?,?,?,?,?,?)`
+			args = []any{a.ID, a.Name, a.Enabled, a.DisabledReason, a.Listen, a.Port, a.Protocol, a.SettingsJSON, a.StreamSettingsJSON, a.SniffingJSON, a.Tag, a.TrafficKey, a.UpBytes, a.DownBytes, a.QuotaBytes, a.AllTimeBytes, a.ExpiryTime, a.MonthlyReset, a.LastMonthlyReset, a.CreatedAt, a.UpdatedAt}
 		} else {
-			q = `INSERT INTO accounts(name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-			args = []any{a.Name, a.Enabled, a.DisabledReason, a.Listen, a.Port, a.Protocol, a.SettingsJSON, a.StreamSettingsJSON, a.SniffingJSON, a.Tag, a.UpBytes, a.DownBytes, a.QuotaBytes, a.AllTimeBytes, a.ExpiryTime, a.MonthlyReset, a.LastMonthlyReset, a.CreatedAt, a.UpdatedAt}
+			q = `INSERT INTO accounts(name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,traffic_key,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,COALESCE(NULLIF(?, ''),lower(hex(randomblob(16)))),?,?,?,?,?,?,?,?,?)`
+			args = []any{a.Name, a.Enabled, a.DisabledReason, a.Listen, a.Port, a.Protocol, a.SettingsJSON, a.StreamSettingsJSON, a.SniffingJSON, a.Tag, a.TrafficKey, a.UpBytes, a.DownBytes, a.QuotaBytes, a.AllTimeBytes, a.ExpiryTime, a.MonthlyReset, a.LastMonthlyReset, a.CreatedAt, a.UpdatedAt}
 		}
 		if _, err := tx.Exec(q, args...); err != nil {
 			return fmt.Errorf("insert account %q: %w", a.Name, err)

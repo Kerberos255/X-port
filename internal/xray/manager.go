@@ -26,6 +26,16 @@ type Manager struct {
 	BaseConfigJSON string
 }
 
+// StatsServer follows the active manager configuration, including a
+// successful hot change or a rollback of the API port.
+func (m *Manager) StatsServer() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	port := m.APIPort
+	if port <= 0 { port = 10085 }
+	return fmt.Sprintf("127.0.0.1:%d", port)
+}
+
 func (m *Manager) Apply(accounts []model.Account) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

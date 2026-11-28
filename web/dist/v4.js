@@ -30,8 +30,6 @@ function ensureThemeControlV4(){
 }
 
 function polishAccountCopyV4(){
- const sum=$('#sum-monthly')?.closest('div')?.querySelector('small')
- if(sum)sum.textContent='累计流量'
  const list=$('#accounts-list')
  if(list&&!$('#online-note')){
   const note=document.createElement('p')
@@ -107,7 +105,7 @@ function accountCoreFieldsV5(a){
 }
 
 function editorPolicySwitchV5(name,label,checked){
- return `<label class="editor-policy"><input name="${name}" type="checkbox" ${checked?'checked':''}><span class="editor-policy-track"><i></i></span><span>${label}</span></label>`
+ return `<span class="editor-policy"><label class="editor-policy-control"><input name="${name}" type="checkbox" role="switch" aria-label="${label}" ${checked?'checked':''}><span class="editor-policy-track" aria-hidden="true"><i></i></span></label><span>${label}</span></span>`
 }
 
 if(typeof accountFormHTMLV3==='function'){

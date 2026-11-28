@@ -60,13 +60,45 @@ func serve(args []string)error{
 	certFile:=strings.TrimSpace(stringSetting(st,"panel_cert_file",""));keyFile:=strings.TrimSpace(stringSetting(st,"panel_key_file",""));if (certFile=="")!=(keyFile==""){return errors.New("panel_cert_file and panel_key_file must be configured together")}
 	basePath:=panelpath.Normalize(stringSetting(st,"panel_base_path",defaults.PanelBasePath))
 	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",Manager:manager})
-	ctx,cancel:=context.WithCancel(context.Background());defer cancel();stats:=&xray.StatsReader{BinaryPath:*xrayBin,Server:fmt.Sprintf("127.0.0.1:%d",apiPort),Timeout:4*time.Second};go runtimeLoop(ctx,accounts,stats)
+	ctx,cancel:=context.WithCancel(context.Background());defer cancel();stats:=&xray.StatsReader{BinaryPath:*xrayBin,Timeout:4*time.Second};go runtimeLoop(ctx,accounts,stats,manager.StatsServer)
 	srv:=&http.Server{Addr:listenAddr,Handler:panel.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:20*time.Second,WriteTimeout:2*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	scheme:="http";if certFile!=""{scheme="https"};log.Printf("X-port %s listening on %s://%s%s",version,scheme,listenAddr,basePath)
 	listener,err:=panelListener(listenAddr);if err!=nil{return err}
 	if certFile!=""{err=srv.ServeTLS(listener,certFile,keyFile)}else{err=srv.Serve(listener)};if errors.Is(err,http.ErrServerClosed){return nil};return err
 }
-func runtimeLoop(ctx context.Context,accounts *service.Accounts,stats *xray.StatsReader){ticker:=time.NewTicker(10*time.Second);defer ticker.Stop();lastLogged:=time.Time{};tick:=func(){now:=time.Now();values,err:=stats.ReadAndReset(ctx);if err!=nil{_ = accounts.ApplyTraffic(nil,now);if time.Since(lastLogged)>=time.Minute{log.Printf("Xray stats unavailable: %v",err);lastLogged=time.Now()};return};if err:=accounts.ApplyTraffic(values,now);err!=nil&&time.Since(lastLogged)>=time.Minute{log.Printf("account runtime policy failed: %v",err);lastLogged=time.Now()}};tick();for{select{case<-ctx.Done():return;case<-ticker.C:tick()}}}
+func runtimeLoop(ctx context.Context, accounts *service.Accounts, stats *xray.StatsReader, statsServer func() string) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	lastLogged := time.Time{}
+	logLimited := func(message string, err error) {
+		if time.Since(lastLogged) >= time.Minute {
+			log.Printf("%s: %v", message, err)
+			lastLogged = time.Now()
+		}
+	}
+	tick := func() {
+		now := time.Now()
+		stats.Server = statsServer()
+		values, err := stats.ReadAndReset(ctx)
+		if err != nil {
+			logLimited("Xray stats unavailable", err)
+		}
+		// Expiry and quota-period settlement must continue even while Xray
+		// cannot report traffic.
+		if err := accounts.ApplyTraffic(values, now); err != nil {
+			logLimited("account runtime policy failed", err)
+		}
+	}
+	tick()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			tick()
+		}
+	}
+}
 
 func initDB(args []string)error{fs:=flag.NewFlagSet("init",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");user:=fs.String("admin-user","admin","admin username");listen:=fs.String("listen",defaults.PanelListen,"initial panel listen address");if err:=fs.Parse(args);err!=nil{return err};reader:=bufio.NewReader(os.Stdin);password,err:=reader.ReadString('\n');if err!=nil&&!errors.Is(err,io.EOF){return fmt.Errorf("read password from stdin: %w",err)};password=strings.TrimRight(password,"\r\n");if len(password)<12{return errors.New("admin password must be at least 12 characters")};st,err:=openData(*data);if err!=nil{return err};defer st.Close();hash,err:=bcrypt.GenerateFromPassword([]byte(password),bcrypt.DefaultCost);if err!=nil{return err};if err:=st.SetAdmin(*user,string(hash));err!=nil{return err};if err:=st.SetSetting("panel_listen",strings.TrimSpace(*listen));err!=nil{return err};_ = st.SetSetting("panel_base_path",defaults.PanelBasePath);_ = st.SetSetting("panel_cert_file","");_ = st.SetSetting("panel_key_file","");_ = st.SetSetting("panel_domain","");_ = st.SetSetting("xray_api_port",strconv.Itoa(defaults.XrayAPIPort));_ = st.SetSetting("port_min",strconv.Itoa(defaults.PortMin));_ = st.SetSetting("port_max",strconv.Itoa(defaults.PortMax));return nil}
 

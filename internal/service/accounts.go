@@ -25,13 +25,23 @@ func NewAccounts(st *store.Store, applier xray.Applier) *Accounts {
 }
 
 func (s *Accounts) List() ([]accountcfg.View, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	accounts, err := s.store.Accounts()
+	if err != nil {
+		return nil, err
+	}
+	traffic, err := s.store.AccountTraffic(time.Now().Format("2006-01"))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]accountcfg.View, 0, len(accounts))
 	for _, a := range accounts {
-		out = append(out, editorPublicView(a))
+		v := editorPublicView(a)
+		totals := traffic[a.ID]
+		v.MonthUp, v.MonthDown = totals.MonthUp, totals.MonthDown
+		v.LifetimeUp, v.LifetimeDown = totals.LifetimeUp, totals.LifetimeDown
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -114,7 +124,7 @@ func (s *Accounts) Update(id int64, in accountcfg.Input) (accountcfg.View, error
 	if !old[idx].Enabled && !a.Enabled {
 		a.DisabledReason = old[idx].DisabledReason
 	}
-	initializeMonthlyCycle(&a, !old[idx].MonthlyReset)
+	initializeMonthlyCycle(&a, !old[idx].MonthlyReset || old[idx].QuotaBytes == 0)
 	// An unchanged editor submission must never activate a freshly added
 	// security policy or restart active connections after a panel-only upgrade.
 	if accountStateEqual(old[idx], a) {
@@ -187,6 +197,7 @@ func (s *Accounts) Clone(id int64, name string, port int) (accountcfg.View, erro
 }
 
 func initializeMonthlyCycle(a *model.Account, newlyEnabled bool) {
+	if a.QuotaBytes == 0 { a.MonthlyReset = false; a.LastMonthlyReset = ""; return }
 	if a.MonthlyReset && (newlyEnabled || a.LastMonthlyReset == "") {
 		a.LastMonthlyReset = time.Now().Format("2006-01")
 	}

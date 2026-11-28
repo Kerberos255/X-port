@@ -384,7 +384,7 @@ async function enhanceAccountEditor(a){
   const d=await api(`/api/accounts/${a.id}/advanced`)
   const fallback=d.supportsFallbacks?`<label class="full advanced-fallbacks">Fallbacks JSON<textarea id="advanced-fallbacks" spellcheck="false" placeholder='[{"dest":80}]'>${esc(d.fallbacksJson||'[]')}</textarea><small class="field-hint">仅 VLESS/Trojan + TCP/RAW + TLS 生效</small></label>`:''
   const httpHeader=d.supportsHttpHeader?`<label class="full advanced-http-header">HTTP 伪装 Header JSON<textarea id="advanced-http-header" spellcheck="false" placeholder='{"type":"http","request":{},"response":{}}'>${esc(d.httpHeaderJson||'')}</textarea><small class="field-hint">留空表示不使用；TCP/RAW 客户端需保持一致</small></label>`:''
-  details.innerHTML=`<summary><span>高级</span><small>Fallbacks · PROXY Protocol · HTTP 伪装</small></summary><div class="advanced-body"><label class="checkline advanced-proxy"><input id="advanced-proxy" type="checkbox" ${d.acceptProxyProtocol?'checked':''}>接收 PROXY Protocol</label>${fallback}${httpHeader}<p class="muted tiny full">未列出的迁移参数继续原样保留；以后新增的 Xray 高级项也放在这里。</p><div class="advanced-actions full"><button id="save-advanced" type="button" class="btn ghost">保存高级设置</button></div></div>`
+  details.innerHTML=`<summary><span>高级</span><small>Fallbacks · PROXY Protocol · HTTP 伪装</small></summary><div class="advanced-body"><span class="checkline advanced-proxy"><input id="advanced-proxy" type="checkbox" ${d.acceptProxyProtocol?'checked':''} aria-label="接收 PROXY Protocol">接收 PROXY Protocol</span>${fallback}${httpHeader}<p class="muted tiny full">未列出的迁移参数继续原样保留；以后新增的 Xray 高级项也放在这里。</p><div class="advanced-actions full"><button id="save-advanced" type="button" class="btn ghost">保存高级设置</button></div></div>`
   $('#save-advanced').onclick=async()=>{
    const b=$('#save-advanced');b.disabled=true;b.textContent='应用中…'
    try{
@@ -396,7 +396,6 @@ async function enhanceAccountEditor(a){
 }
 
 function polishStaticCopy(){
- const labels=$$('.summary-strip small');['总账号','已启用','总上传 / 下载','总用量'].forEach((v,i)=>{if(labels[i])labels[i].textContent=v})
  $('#page-accounts > p.muted.tiny')?.remove()
  $('#panel-mode-note')?.remove()
  const maintenance=$$('#page-system > article.panel').find(p=>p.querySelector('h2')?.textContent.trim()==='运维边界');maintenance?.remove()

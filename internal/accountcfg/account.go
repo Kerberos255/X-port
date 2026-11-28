@@ -72,6 +72,10 @@ type View struct {
 	UpBytes        int64  `json:"upBytes"`
 	DownBytes      int64  `json:"downBytes"`
 	AllTime        int64  `json:"allTimeBytes"`
+	MonthUp        int64  `json:"monthUpBytes"`
+	MonthDown      int64  `json:"monthDownBytes"`
+	LifetimeUp     int64  `json:"lifetimeUpBytes"`
+	LifetimeDown   int64  `json:"lifetimeDownBytes"`
 	Editable       bool   `json:"editable"`
 	Tag            string `json:"tag"`
 }
@@ -197,6 +201,7 @@ func Clone(a model.Account, name string, port int) (model.Account, error) {
 	clone.Port = port
 	clone.UpBytes, clone.DownBytes, clone.AllTimeBytes = 0, 0, 0
 	clone.LastMonthlyReset = ""
+	clone.TrafficKey = ""
 	clone.Tag = fmt.Sprintf("xport-%d-%s", port, shortSlug(name))
 	clone.CreatedAt, clone.UpdatedAt = time.Now().UnixMilli(), time.Now().UnixMilli()
 	if clone.DisabledReason == "quota" {

@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   stream_settings_json TEXT NOT NULL DEFAULT '{}',
   sniffing_json TEXT NOT NULL DEFAULT '{}',
   tag TEXT NOT NULL UNIQUE,
+  traffic_key TEXT NOT NULL DEFAULT '',
   up_bytes INTEGER NOT NULL DEFAULT 0,
   down_bytes INTEGER NOT NULL DEFAULT 0,
   quota_bytes INTEGER NOT NULL DEFAULT 0,
@@ -79,19 +80,20 @@ CREATE TABLE IF NOT EXISTS settings (
 	}
 	// Upgrade databases created by early X-port builds in place.
 	for _, c := range []struct{ name, ddl string }{
+		{"traffic_key", `traffic_key TEXT NOT NULL DEFAULT ''`},
 		{"disabled_reason", `disabled_reason TEXT NOT NULL DEFAULT ''`},
 		{"monthly_reset", `monthly_reset INTEGER NOT NULL DEFAULT 0`},
 		{"last_monthly_reset", `last_monthly_reset TEXT NOT NULL DEFAULT ''`},
 	} {
-		if err := s.ensureAccountColumn(c.name, c.ddl); err != nil {
+		if err := s.ensureColumn("accounts", c.name, c.ddl); err != nil {
 			return err
 		}
 	}
-	return nil
+	return s.migrateTraffic()
 }
 
-func (s *Store) ensureAccountColumn(name, ddl string) error {
-	rows, err := s.db.Query(`PRAGMA table_info(accounts)`)
+func (s *Store) ensureColumn(table, name, ddl string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err
 	}
@@ -115,12 +117,14 @@ func (s *Store) ensureAccountColumn(name, ddl string) error {
 	if found {
 		return nil
 	}
-	_, err = s.db.Exec(`ALTER TABLE accounts ADD COLUMN ` + ddl)
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + ddl)
 	return err
 }
 
+const allAccountsQuery = `SELECT id,name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,traffic_key,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at FROM accounts ORDER BY id ASC`
+
 func (s *Store) Accounts() ([]model.Account, error) {
-	return scanAccounts(s.db.Query(`SELECT id,name,enabled,disabled_reason,listen,port,protocol,settings_json,stream_settings_json,sniffing_json,tag,up_bytes,down_bytes,quota_bytes,all_time_bytes,expiry_time,monthly_reset,last_monthly_reset,created_at,updated_at FROM accounts ORDER BY id ASC`))
+	return scanAccounts(s.db.Query(allAccountsQuery))
 }
 
 func scanAccounts(rows *sql.Rows, err error) ([]model.Account, error) {
@@ -131,7 +135,7 @@ func scanAccounts(rows *sql.Rows, err error) ([]model.Account, error) {
 	out := make([]model.Account, 0)
 	for rows.Next() {
 		var a model.Account
-		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.DisabledReason, &a.Listen, &a.Port, &a.Protocol, &a.SettingsJSON, &a.StreamSettingsJSON, &a.SniffingJSON, &a.Tag, &a.UpBytes, &a.DownBytes, &a.QuotaBytes, &a.AllTimeBytes, &a.ExpiryTime, &a.MonthlyReset, &a.LastMonthlyReset, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.DisabledReason, &a.Listen, &a.Port, &a.Protocol, &a.SettingsJSON, &a.StreamSettingsJSON, &a.SniffingJSON, &a.Tag, &a.TrafficKey, &a.UpBytes, &a.DownBytes, &a.QuotaBytes, &a.AllTimeBytes, &a.ExpiryTime, &a.MonthlyReset, &a.LastMonthlyReset, &a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -153,6 +157,8 @@ func (s *Store) ReplaceAccounts(accounts []model.Account) error {
 	if err := insertAccountsTx(tx, accounts); err != nil {
 		return err
 	}
+	// A deleted account no longer belongs to the panel totals.
+	if _, err := tx.Exec(`DELETE FROM account_monthly_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`); err != nil { return err }
 	return tx.Commit()
 }
 

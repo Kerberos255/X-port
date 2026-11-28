@@ -57,24 +57,57 @@ refreshProtocolFieldsV3=function(full){
  if(!full.id&&details)details.addEventListener('toggle',()=>{if(details.open){const n=net?.value||'tcp',security=sec?.value||'none';details.dataset.loaded='1';details._expertData=syntheticExpertV6(p,n,security);const c=$('#expert-content');if(c)c.innerHTML=renderExpertV3(details._expertData)}})
 }
 
+function accountQuotaCardV6(a){
+ const quota=Number(a.quotaBytes||0)
+ const monthly=quota>0&&Boolean(a.monthlyReset)
+ const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):''
+ return `<section class="quota-card full" aria-labelledby="account-quota-title">
+ <div class="quota-card-heading"><h3 id="account-quota-title">配额与有效期</h3><span class="quota-mode" id="account-quota-mode"></span></div>
+ <div class="quota-controls">
+ <label>流量上限 / GB<input name="quota" type="number" min="0" step="any" value="${quota?quota/1073741824:''}" placeholder="0 = 不限"></label>
+ <label>到期时间<input name="expiry" type="datetime-local" value="${expiry}"></label>
+ </div>
+ <div class="quota-reset-control">${editorPolicyV5('monthlyReset','每月 1 日重置配额',monthly)}</div>
+ </section>`
+}
+function bindAccountQuotaV6(form){
+ const card=form.querySelector('.quota-card')
+ const quota=form.elements.namedItem('quota'),monthly=form.elements.namedItem('monthlyReset')
+ const badge=card.querySelector('.quota-mode')
+ const sync=()=>{
+  monthly.disabled=!(Number(quota.value)>0)
+  if(monthly.disabled)monthly.checked=false
+  const mode=monthly.disabled?'unlimited':monthly.checked?'monthly':'manual'
+  if(card.dataset.mode===mode)return
+  card.dataset.mode=mode
+  badge.textContent={unlimited:'不限流量',monthly:'月度配额',manual:'不自动重置'}[mode]
+ }
+ quota.addEventListener('input',sync)
+ monthly.addEventListener('change',sync)
+ sync()
+}
 function accountFormHTMLV6(a={}){
  const p=String(a.protocol||'vless').toLowerCase(),editing=Boolean(a.id)
  if(editing&&!a.editable)return `<div class="modal-title"><span>IMPORTED ACCOUNT</span><h2>${esc(a.name)}</h2></div><div class="readonly-note"><p>该账号包含当前内置编辑器不支持的配置，X-port 会保持原始 Xray 配置不变。</p></div>`
- const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):'',qgb=a.quotaBytes?(Number(a.quotaBytes)/1073741824).toFixed(2):'',enabled=editing?Boolean(a.enabled):true
+ const enabled=editing?Boolean(a.enabled):true
  const range=a._portMin&&a._portMax?`${a._portMin}–${a._portMax}`:`${xportPortRangeV6.min}–${xportPortRangeV6.max}`
- return `<div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><form id="account-form" class="form-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label>端口<input name="port" type="number" min="1" max="65535" value="${a.port||''}" placeholder="留空自动分配"><small class="account-port-note">自动端口范围 ${esc(range)}</small></label><label>流量上限 / GB<input name="quota" type="number" min="0" step="0.1" value="${qgb}" placeholder="0 = 不限"></label><label>到期时间<input name="expiry" type="datetime-local" value="${expiry}"></label><div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details><div class="account-editor-footer full"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}${editorPolicyV5('monthlyReset','每月 1 日自动清零',Boolean(a.monthlyReset))}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
+ return `<div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><form id="account-form" class="form-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label>端口<input name="port" type="number" min="1" max="65535" value="${a.port||''}" placeholder="留空自动分配"><small class="account-port-note">自动分配范围 ${esc(range)}</small></label>${accountQuotaCardV6(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details><div class="account-editor-footer full"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
 }
 accountFormHTMLV3=accountFormHTMLV6
 
 openAccountModalV3=async function(a=null){
  let full=a||{}
- if(a?.id){try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}}
+ if(a?.id){
+  try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}
+  try{const d=await api('/api/settings');full={...full,_portMin:d.portMin,_portMax:d.portMax}}catch{}
+ }
  else{
   try{const d=await api('/api/accounts/port-suggestion');full={...full,port:d.port,_portMin:d.min,_portMax:d.max};xportPortRangeV6={min:d.min,max:d.max}}
   catch{try{const d=await api('/api/settings');xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000};full={...full,_portMin:xportPortRangeV6.min,_portMax:xportPortRangeV6.max}}catch{}}
  }
  openModal(accountFormHTMLV6(full));if(full.id&&!full.editable)return
  $('#cancel-form').onclick=closeModal
+ bindAccountQuotaV6($('#account-form'))
  refreshProtocolFieldsV3(full)
  const details=$('#account-advanced')
  if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details)}})

@@ -14,6 +14,7 @@ type Account struct {
 	StreamSettingsJSON string `json:"-"`
 	SniffingJSON       string `json:"-"`
 	Tag                string `json:"tag"`
+	TrafficKey         string `json:"trafficKey,omitempty"`
 	UpBytes            int64  `json:"upBytes"`
 	DownBytes          int64  `json:"downBytes"`
 	QuotaBytes         int64  `json:"quotaBytes"`

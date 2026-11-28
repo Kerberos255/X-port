@@ -28,7 +28,7 @@ if(typeof createAdvancedV3==='function'){
 // Replacing it here would pin Advanced to the persisted transport mode.
 
 function editorPolicyV5(name,label,checked){
- return `<label class="editor-policy"><input name="${name}" type="checkbox" ${checked?'checked':''}><span class="editor-policy-track"><i></i></span><span>${label}</span></label>`
+ return `<span class="editor-policy"><label class="editor-policy-control"><input name="${name}" type="checkbox" role="switch" aria-label="${label}" ${checked?'checked':''}><span class="editor-policy-track" aria-hidden="true"><i></i></span></label><span class="editor-policy-copy">${label}</span></span>`
 }
 
 accountFormHTMLV3=function(a={}){

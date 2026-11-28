@@ -179,7 +179,8 @@ cat > "$TMP/__mock.js" <<'JS'
     }
     if (path === '/api/accounts/1/traffic/reset' && method === 'POST') {
       globalThis.__mockAccountResetCalls++
-      account.upBytes=0;account.downBytes=0
+      if(account.quotaBytes){account.upBytes=0;account.downBytes=0}
+      else{account.monthUpBytes=0;account.monthDownBytes=0}
       return json({ok:true})
     }
     if (path === '/api/accounts/1' && method === 'DELETE') {
@@ -202,6 +203,8 @@ cat > "$TMP/__mock.js" <<'JS'
         supportsHttpHeader:body.network==='tcp',supportsXhttp:body.network==='xhttp'})
       return json(account)
     }
+    if (path === '/api/accounts/1/traffic' && method === 'GET')
+      return json({since:'2026-11-14',months:[{month:'2026-11',up:123,down:234,status:'partial'},{month:'2026-10',up:0,down:0,status:'unrecorded'}]})
     if (path === '/api/accounts/1' && method === 'GET') return json(account)
     if (path === '/api/accounts/2' && method === 'PUT') {
       if(globalThis.__mockEditMaintenanceBusy>0){
@@ -579,6 +582,92 @@ cat > "$TMP/__driver.js" <<'JS'
       if (document.querySelector('#server-details .is-ipv6')) throw new Error('IPv6-only server must not show duplicate address')
       document.querySelector('#nav [data-page="accounts"]').click()
 
+      const mock=globalThis.__mockAccount
+      Object.assign(mock,{monthUpBytes:123,monthDownBytes:234,allTimeBytes:890,lifetimeUpBytes:300,lifetimeDownBytes:590,upBytes:80,downBytes:123})
+      await loadAccounts()
+      const usage=await waitFor('.traffic-account')
+      if(!usage.textContent.includes('357 B')||!usage.textContent.includes('累计 890 B')||getComputedStyle(usage.querySelector('.mini-bar')).visibility!=='hidden')
+        throw new Error('unlimited account mixes quota with actual month or shows a progress bar')
+      const resetMonthButton=document.querySelector('.account-row [data-act="reset"]')
+      if(resetMonthButton?.getAttribute('aria-label')!=='重置本月流量')
+        throw new Error('unlimited account is missing the monthly display reset')
+      const lifetimeOffset=cell=>cell.lastElementChild.getBoundingClientRect().top-cell.getBoundingClientRect().top
+      const unlimitedLifetimeOffset=lifetimeOffset(usage)
+      const checkSummaryAlignment=()=>{
+        const metrics=['sum-total','sum-active','sum-traffic','sum-monthly'].map(id=>document.getElementById(id))
+        const expected=metrics[0].getBoundingClientRect().top
+        const size=getComputedStyle(metrics[0]).fontSize
+        if(metrics.some(n=>Math.abs(n.getBoundingClientRect().top-expected)>1||getComputedStyle(n).fontSize!==size))
+          throw new Error('summary values no longer share size and vertical alignment')
+      }
+      checkSummaryAlignment()
+      const checkTrafficSummary=(period,up,down,total)=>{
+        if(document.querySelector('#sum-traffic-direction-label').textContent!==period+'上传 / 下载'||
+           document.querySelector('#sum-traffic-label').textContent!==period+'流量'||
+           document.querySelector('#sum-traffic-up').textContent!==up||
+           document.querySelector('#sum-traffic-down').textContent!==down||
+           document.querySelector('#sum-monthly').textContent!==total)
+          throw new Error('summary does not show a consistent traffic period')
+      }
+      checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
+      const allPeriod=document.querySelector('#traffic-period [data-period="all"]')
+      allPeriod.click()
+      checkTrafficSummary('累计','↑ 300 B','↓ 590 B','890 B')
+      if(allPeriod.getAttribute('aria-pressed')!=='true'||!document.querySelector('#sum-traffic-coverage').hidden)
+        throw new Error('cumulative selection or complete coverage is wrong')
+      checkSummaryAlignment()
+      Object.assign(mock,{allTimeBytes:990})
+      await loadAccounts()
+      checkTrafficSummary('累计','↑ 300 B','↓ 590 B','990 B')
+      const coverage=document.querySelector('#sum-traffic-coverage')
+      if(coverage.hidden||!coverage.textContent.includes('100 B'))
+        throw new Error('legacy combined traffic gap is not disclosed')
+      Object.assign(mock,{allTimeBytes:890})
+      document.querySelector('#traffic-period [data-period="month"]').click()
+      checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
+      if(!coverage.hidden) throw new Error('lifetime gap leaked into monthly summary')
+      document.querySelector('.traffic-account').click()
+      await waitForTextContains('#account-traffic-detail','未记录')
+      if(!document.querySelector('#account-traffic-detail').textContent.includes('自启用统计起'))
+        throw new Error('history did not distinguish partial and unrecorded months')
+      document.querySelector('#modal-close').click()
+      const monthResetBefore=globalThis.__mockAccountResetCalls
+      document.querySelector('.account-row [data-act="reset"]').click()
+      await new Promise(resolve=>setTimeout(resolve,60))
+      if(globalThis.__mockAccountResetCalls!==monthResetBefore) throw new Error('canceling reset wrote traffic')
+      globalThis.__fwConfirmResult=true
+      document.querySelector('.account-row [data-act="reset"]').click()
+      await waitForTextContains('#toast','本月流量已重置')
+      globalThis.__fwConfirmResult=false
+      if(globalThis.__mockAccountResetCalls!==monthResetBefore+1||mock.allTimeBytes!==890||
+         mock.lifetimeUpBytes!==300||mock.lifetimeDownBytes!==590||mock.upBytes!==80||mock.downBytes!==123)
+        throw new Error('monthly reset changed cumulative or quota data')
+      checkTrafficSummary('本月','↑ 0 B','↓ 0 B','0 B')
+      Object.assign(mock,{monthUpBytes:123,monthDownBytes:234})
+      Object.assign(mock,{quotaBytes:900,monthlyReset:true})
+      await loadAccounts()
+      const finite=await waitFor('.traffic-account')
+      if(!finite.textContent.includes('203 B / 900 B')||!finite.textContent.includes('累计 890 B')||
+         getComputedStyle(finite.querySelector('.mini-bar')).visibility!=='visible'||finite.textContent.includes('357 B'))
+        throw new Error('monthly quota row must show quota usage and lifetime traffic as separate values')
+      const finiteLifetimeOffset=lifetimeOffset(finite)
+      Object.assign(mock,{monthlyReset:false})
+      await loadAccounts()
+      const noAutoReset=await waitFor('.traffic-account')
+      if(!noAutoReset.textContent.includes('203 B / 900 B')||!noAutoReset.textContent.includes('累计 890 B')||
+         noAutoReset.textContent.includes('每月 1 日重置'))
+        throw new Error('non-monthly quota row must show lifetime traffic without a reset schedule')
+      if([finiteLifetimeOffset,lifetimeOffset(noAutoReset)].some(offset=>Math.abs(offset-unlimitedLifetimeOffset)>1))
+        throw new Error('lifetime line shifts by quota mode')
+      const toolbar=document.querySelector('.account-row .account-actions')
+      const buttons=[...toolbar.querySelectorAll('button')]
+      if(buttons.map(b=>b.dataset.act).join()!=='toggle,edit,clone,share,reset,delete'||
+         buttons.some(b=>!b.getAttribute('aria-label'))||
+         buttons.slice(1).some(b=>!b.querySelector('svg[aria-hidden="true"]')))
+        throw new Error('account actions must be ordered, labeled and grouped with the switch')
+      Object.assign(mock,{quotaBytes:0,monthlyReset:false,monthUpBytes:0,monthDownBytes:0,allTimeBytes:0,lifetimeUpBytes:0,lifetimeDownBytes:0,upBytes:0,downBytes:0})
+      await loadAccounts()
+
       const accountSubtitle = await waitFor('.account-row .account-name small')
       if (parseFloat(getComputedStyle(accountSubtitle).fontSize) < 11) throw new Error('account subtitle too small')
       // Status belongs in the badge, not in an internal implementation note.
@@ -643,8 +732,69 @@ cat > "$TMP/__driver.js" <<'JS'
       const edit = await waitFor('.account-row button[data-act="edit"]')
       edit.click()
       await waitFor('#account-form')
+      const enabledInput=document.querySelector('#account-form input[name="enabled"]')
+      const enabledCopy=enabledInput.closest('.editor-policy').lastElementChild
+      const enabledTrack=enabledInput.nextElementSibling
+      const initiallyEnabled=enabledInput.checked
+      enabledCopy.click()
+      if(enabledInput.checked!==initiallyEnabled) throw new Error('enable copy toggled the switch')
+      enabledTrack.click()
+      if(enabledInput.checked===initiallyEnabled) throw new Error('enable track did not toggle')
+      enabledTrack.click()
+      const monthSwitch=document.querySelector('#account-form input[name="monthlyReset"]')
+      if(!monthSwitch.disabled) throw new Error('unlimited account can toggle monthly quota reset')
+      const quotaCard=document.querySelector('.quota-card')
+      const quotaTestRect=s=>document.querySelector(s).getBoundingClientRect()
+      const quotaTestSameRow=(a,b)=>Math.abs(a.top-b.top)<=1&&Math.abs(a.height-b.height)<=1&&a.left<b.left
+      const quotaRect=quotaTestRect('.quota-card [name=quota]')
+      const expiryRect=quotaTestRect('.quota-card [name=expiry]')
+      const resetRect=quotaTestRect('.quota-card .quota-reset-control')
+      if(!quotaTestSameRow(quotaRect,expiryRect)||resetRect.top<quotaRect.bottom||!resetRect.height)
+        throw new Error('expiry and quota are not aligned above the reset row')
+      if(quotaCard.querySelector('.quota-mode').textContent!=='不限流量')
+        throw new Error('wrong badge for unlimited quota')
+      const quotaTestNetwork=document.querySelector('#network-select'),quotaTestSecurity=document.querySelector('#security-select')
+      const quotaTestChange=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}))}
+      if(quotaTestSecurity.value!=='tls'||!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||
+         !quotaTestSameRow(quotaTestRect('#security-select'),quotaTestRect('[name=flow]')))
+        throw new Error('RAW/TLS must place Flow in the third aligned column')
+      quotaTestChange(quotaTestSecurity,'none')
+      if(!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||quotaTestRect('[name=flow]').height)
+        throw new Error('RAW/NONE must only render the transport and security columns')
+      quotaTestChange(quotaTestSecurity,'tls')
+      for(const network of ['xhttp','ws']){
+        quotaTestChange(quotaTestNetwork,network)
+        if(!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||
+           !quotaTestSameRow(quotaTestRect('[name=host]'),quotaTestRect('[name=path]'))||
+           Math.abs(quotaTestRect('[name=host]').left-quotaTestRect('#network-select').left)>1||
+           quotaTestRect('[name=host]').top<quotaTestRect('#network-select').bottom||quotaTestRect('[name=flow]').height)
+          throw new Error(network+' must render Host and Path directly below two aligned selectors')
+      }
+      quotaTestChange(quotaTestNetwork,'tcp')
+      if(quotaTestSecurity.value!=='tls'||!quotaTestSameRow(quotaTestRect('#security-select'),quotaTestRect('[name=flow]')))
+        throw new Error('returning to RAW/TLS did not restore the Flow column')
+      const quotaInput=document.querySelector('#account-form input[name="quota"]')
+      quotaInput.value='100'
+      quotaInput.dispatchEvent(new Event('input'))
+      monthSwitch.closest('.editor-policy').lastElementChild.click()
+      if(monthSwitch.checked||monthSwitch.disabled) throw new Error('monthly copy toggled switch or positive quota did not enable it')
+      monthSwitch.nextElementSibling.click()
+      if(!monthSwitch.checked) throw new Error('monthly quota switch track did not toggle')
+      if(quotaCard.querySelector('.quota-mode').textContent!=='月度配额'||
+         quotaCard.querySelector('.quota-reset-control').textContent.trim()!=='每月 1 日重置配额')
+        throw new Error('wrong monthly badge or reset label is not concise')
+      quotaInput.value='0'
+      quotaInput.dispatchEvent(new Event('input'))
+      if(monthSwitch.checked||!monthSwitch.disabled) throw new Error('unlimited did not disable and clear monthly quota reset')
       const advanced = await waitFor('#account-advanced')
       advanced.querySelector('summary').click()
+      const proxySwitch=await waitFor('#expert-proxy')
+      const proxyCopy=proxySwitch.parentElement.querySelector('.proxy-protocol-copy')
+      proxyCopy.click()
+      if(proxySwitch.checked) throw new Error('advanced PROXY copy toggled checkbox')
+      proxySwitch.click()
+      if(!proxySwitch.checked) throw new Error('advanced PROXY control did not toggle')
+      proxySwitch.click()
       const fallback = await waitFor('.fallback-section')
       const dest = fallback.querySelector('[data-fallback-key="dest"]')?.value || ''
       if (dest !== '80') throw new Error(`fallback dest=${dest}`)
@@ -840,6 +990,7 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('progress did not close after refreshed account list')
       // Traffic reset must confirm the account's actual zeroed counters.
       accountToggle.disabled=false
+      globalThis.__mockAccount.quotaBytes=10000
       globalThis.__mockAccount.upBytes=800
       globalThis.__mockAccount.downBytes=700
       await loadAccounts()
@@ -1716,7 +1867,7 @@ cat > "$TMP/__driver.js" <<'JS'
       editedRow().click()
       const reopenedEdited=await waitFor('#account-form')
       if(reopenedEdited.querySelector('input[name="name"]').value!=='reality-edited-browser'||
-         reopenedEdited.querySelector('input[name="quota"]').value!=='2.00')
+         Number(reopenedEdited.querySelector('input[name="quota"]').value)!==2)
         throw new Error('edited name/quota not restored on reopen')
       reopenedEdited.querySelector('#account-advanced').open=true
       await waitFor('#expert-reality-template')
