@@ -2,6 +2,7 @@ const $=(s,r=document)=>r.querySelector(s)
 const $$=(s,r=document)=>[...r.querySelectorAll(s)]
 const state={accounts:[],overview:null,update:null,networkSample:null,page:'overview'}
 const protocols=['vless','vmess','trojan','shadowsocks','socks','http']
+const LOG_LINES=300
 let logService='xray',logRequest=0
 
 function fmtBytes(n,rate=false){n=Number(n||0);const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}const d=n>=100||i===0?0:n>=10?1:2;return `${n.toFixed(d)} ${u[i]}${rate?'/s':''}`}
@@ -128,14 +129,20 @@ async function loadLogs(service=logService){
  const showSource=unit=>{source.textContent=unit?`journalctl -u ${unit}`:'—'}
  if(logService!==previousService)showSource('')
  const request=++logRequest
- const url=`/api/logs?service=${logService}&lines=300`
+ const url=`/api/logs?service=${logService}&lines=${LOG_LINES}`
+ $('#log-limit').textContent=`· 最近 ${LOG_LINES} 行`
  $$('#log-service button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.logService===logService)))
  download.href=url+'&download=1'
  output.setAttribute('aria-busy','true')
  output.textContent='正在读取日志…'
  try{
   const data=await api(url)
-  if(request===logRequest){showSource(data.journalUnit);output.textContent=data.logs||'(无日志)'}
+  if(request===logRequest){
+   showSource(data.journalUnit)
+   output.textContent=data.logs||'(无日志)'
+   // Scroll the log box only; leave the user's page position intact.
+   output.scrollTop=output.scrollHeight
+  }
  }catch(e){
   if(request===logRequest){showSource(e.journalUnit);output.textContent=e.message;toast(e.message,true)}
  }finally{

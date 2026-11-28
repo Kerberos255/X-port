@@ -444,7 +444,8 @@ cat > "$TMP/__mock.js" <<'JS'
       if(service==='xport'&&globalThis.__mockSlowPanelLogs)
         return new Promise(resolve=>{globalThis.__resolvePanelLogs=()=>resolve(json({logs:'stale panel log',journalUnit},200))})
       if(globalThis.__mockJournalError)return json({error:'journal unavailable',journalUnit},502)
-      return json({logs:'browser-log-ok '+service,journalUnit})
+      const logs='browser-log-ok '+service+(globalThis.__mockLongJournal?'\n'+('older\n'.repeat(295))+'newest':'')
+      return json({logs,journalUnit})
     }
     if (path === '/api/xray/config' && method === 'PUT') {
       globalThis.__mockGlobalConfig=JSON.parse(init.body||'{}').config
@@ -1600,10 +1601,25 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('Xray must be selected and match the shown logs and download')
       const logMeta=document.querySelector('.log-meta')
       if(logMeta.nextElementSibling!==logOutput||logMeta.querySelector('details')||
-         logMeta.textContent!=='journalctl -u managed-xray-fixture.service /var/log/journal/ · /run/log/journal/')
-        throw new Error('show only the current command and storage paths directly above the log')
+         document.querySelector('#log-limit').textContent!=='· 最近 300 行'||logMeta.textContent.includes('/log/journal/'))
+        throw new Error('show only the current command and line limit directly above the log')
+      globalThis.__mockLongJournal=true
+      const beforeLogScroll=window.scrollY
+      await loadLogs('xray')
+      if(logOutput.scrollHeight<=logOutput.clientHeight||
+         Math.abs(logOutput.scrollHeight-logOutput.clientHeight-logOutput.scrollTop)>2||window.scrollY!==beforeLogScroll)
+        throw new Error('long journal must scroll to its newest entry without moving the page')
+      logOutput.scrollTop=0
       panelLog.click()
       await waitForTextContains('#log-output','browser-log-ok xport')
+      if(logOutput.scrollTop<=0||!logOutput.textContent.trimEnd().endsWith('newest')||window.scrollY!==beforeLogScroll)
+        throw new Error('switching service must keep the newest journal entry in view')
+      logOutput.scrollTop=0
+      document.querySelector('#load-logs').click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      if(logOutput.scrollTop<=0||window.scrollY!==beforeLogScroll)
+        throw new Error('manual refresh must scroll only the log view to its newest entry')
+      globalThis.__mockLongJournal=false
       if(panelLog.getAttribute('aria-pressed')!=='true'||xrayLog.getAttribute('aria-pressed')!=='false'||downloadedService()!=='xport'||
          shownSource()!=='journalctl -u xport.service')
         throw new Error('switching to X-port must update the log source and download')
