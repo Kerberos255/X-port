@@ -1575,6 +1575,12 @@ cat > "$TMP/__driver.js" <<'JS'
       if(!sameJSONV3(globalThis.__mockGlobalConfig,altered))
         throw new Error('Xray global editor did not persist exact changed JSON')
       document.querySelector('#nav [data-page="overview"]').click()
+      for(const id of ['refresh-overview','fw-refresh']){
+        const refresh=document.getElementById(id)
+        if(!refresh.classList.contains('page-refresh')||refresh.type!=='button'||
+           !refresh.querySelector('svg[aria-hidden="true"]')||!refresh.getAttribute('aria-label')?.startsWith('刷新'))
+          throw new Error('page refresh control must use the accessible shared style: '+id)
+      }
       document.querySelector('#refresh-overview').click()
       await waitForTextContains('#toast','服务器状态已刷新')
       document.querySelector('#nav [data-page="system"]').click()

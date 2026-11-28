@@ -369,3 +369,13 @@ html[data-theme="light"] .quota-card[data-mode="unlimited"] .quota-reset-control
 @media(max-width:700px){
  .quota-controls{grid-template-columns:minmax(0,1fr)}
 }
+
+
+/* Matching refresh controls in page headers. */
+.page-refresh{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;flex:none;gap:7px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:rgba(131,165,203,.08);color:var(--soft);font:inherit;font-size:12px;font-weight:650;white-space:nowrap;cursor:pointer}
+.page-refresh svg{flex:none}
+.page-refresh:is(:hover,:focus-visible):not(:disabled){background:rgba(93,224,219,.12);color:var(--cyan);border-color:rgba(93,224,219,.35)}
+html[data-theme="light"] .page-refresh{background:#f8fbfe;color:#405975}
+html[data-theme="light"] .page-refresh:is(:hover,:focus-visible):not(:disabled){background:#e8f5f3;color:#176d62;border-color:#a9d9d2}
+.page-refresh:disabled{opacity:.55;cursor:wait}
+@media(max-width:700px){.page-refresh{min-height:44px}}
