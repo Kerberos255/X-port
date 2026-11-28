@@ -1725,12 +1725,27 @@ cat > "$TMP/__driver.js" <<'JS'
       if(document.querySelectorAll('.brand .brand-mark > svg circle').length!==2 ||
          !document.querySelector('#page-overview .overview-primary > .traffic-panel') ||
          !document.querySelector('#page-overview .overview-secondary > .services') ||
-         !document.querySelector('#page-firewall .panel.fw-stats > .fw-stat:nth-child(4)') ||
+         !document.querySelector('#page-firewall .summary-strip > div:nth-child(4) > #fw-warn-count') ||
          !document.querySelector('#page-xray .xray-layout > .geodata-panel') ||
          !document.querySelector('#page-system .system-support > #xport-self-update') ||
          !document.querySelector('#credentials-form').elements.namedItem('newPassword') ||
          document.querySelector('#settings-form').elements.namedItem('newPassword'))
         throw new Error('panel layout moved or removed a required control')
+      const statStyles=(page)=>{
+        const strip=document.querySelector('#page-'+page+' .summary-strip')
+        return [strip,strip.firstElementChild,strip.querySelector('small'),strip.querySelector('b')]
+          .map((node,i)=>{
+            const css=getComputedStyle(node)
+            const keys=[['padding','borderRadius','backgroundImage','marginBottom'],
+              ['padding','display','rowGap','borderInlineEndWidth'],
+              ['fontSize','color'],['fontSize','lineHeight','fontWeight','fontVariantNumeric']]
+            return keys[i].map(key=>css[key])
+          })
+      }
+      if(JSON.stringify(statStyles('accounts'))!==JSON.stringify(statStyles('firewall')))
+        throw new Error('Firewall and Accounts must use the same metrics strip styling')
+      if(document.querySelector('#page-firewall .summary-strip #traffic-period'))
+        throw new Error('Account traffic period control must not leak to Firewall')
       const chartPath=document.querySelector('#network-sparkline')
       const previousChartPath=chartPath.getAttribute('d'), previousChartSamples=state.networkHistory
       state.networkHistory=[]

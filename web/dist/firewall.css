@@ -1,10 +1,6 @@
 
 /* Firewall management: visually consistent with X-port, no extra framework. */
 #page-firewall .fw-flag{font-size:11px;padding:5px 8px;border:1px solid rgba(93,224,219,.22);border-radius:7px;color:var(--cyan)}
-#page-firewall .fw-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
-#page-firewall .fw-stat{padding:16px 18px}
-#page-firewall .fw-stat small{display:block;font-size:11px;color:var(--muted)}
-#page-firewall .fw-stat strong{display:block;font-size:16px;font-variant-numeric:tabular-nums;margin-top:5px}
 #page-firewall .fw-workspace{min-width:0}
 #page-firewall .fw-tabs{display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);margin-bottom:15px}
 #page-firewall .fw-tab{background:transparent;border:0;border-bottom:2px solid transparent;padding:9px 13px;color:var(--muted);font-size:12px;cursor:pointer}
@@ -61,9 +57,7 @@
 html[data-theme="light"] #page-firewall .fw-tab.active,html[data-theme="light"] #page-firewall .fw-filter button.active{color:#263c55}
 html[data-theme="light"] #page-firewall .fw-search,html[data-theme="light"] #page-firewall .fw-inline input,html[data-theme="light"] #page-firewall .fw-form input,html[data-theme="light"] #page-firewall .fw-form select,html[data-theme="light"] #page-firewall .fw-raw{background:#f8fafc;color:#364c66}
 html[data-theme="light"] #fw-add-dialog{color:#263c55;background:#fff}
-@media(max-width:850px){#page-firewall .fw-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){
- #page-firewall .fw-stat{padding:12px}
  #page-firewall .fw-workspace{padding:14px}
  #page-firewall .fw-toolbar{align-items:stretch}
  #page-firewall .fw-actionline{width:100%}
@@ -399,22 +393,14 @@ html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
  #page-firewall .fw-scroll-hint{display:block}
 }
 
-/* Compact rule summary without changing available filters or write protections. */
+/* Header status and diagnostic readability. */
 #page-firewall .page-head{flex-wrap:wrap;gap:12px}
 #page-firewall .fw-head-actions{display:flex;align-items:flex-start;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-inline-start:auto;min-width:0}
 #page-firewall .fw-engine{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:38px;color:var(--soft);font-size:12px;overflow-wrap:anywhere}
 #page-firewall .fw-engine strong{font-size:12px}
 @media(max-width:700px){#page-firewall .fw-engine{min-height:44px}}
 #page-firewall .fw-flag{margin-left:3px}
-#page-firewall .fw-stats{gap:0;padding:0;border-radius:13px}
-#page-firewall .fw-stat{padding:12px 16px;min-width:0}
-#page-firewall .fw-stat+.fw-stat{border-inline-start:1px solid var(--line)}
 #page-firewall .fw-preview-banner{padding:7px 11px;font-size:11.5px}
-@media(max-width:850px){
- #page-firewall .fw-stat:nth-child(3){border-inline-start:0}
- #page-firewall .fw-stat:nth-child(n+3){border-top:1px solid var(--line)}
-}
 
 html[data-theme="light"] #page-firewall .fw-flag{color:#176d62;background:#edf8f6;border-color:#c4e2de}
 #page-firewall .fw-source{white-space:normal;overflow-wrap:normal;padding-inline:5px}
-@media(max-width:700px){#page-firewall .fw-stat{padding:10px 12px}}
