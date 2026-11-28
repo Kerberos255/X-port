@@ -389,7 +389,7 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockXrayAvailable=false
       return json({current:globalThis.__mockXrayVersion})
     }
-    if (path === '/api/xray/rollback' && method === 'GET') return json({current:globalThis.__mockXrayVersion,previous:'test',available:true})
+    if (path === '/api/xray/rollback' && method === 'GET') return json({current:globalThis.__mockXrayVersion,previous:globalThis.__mockRollbackPrevious||'test',available:true})
     if (path === '/api/xray/rollback' && method === 'POST') {
       globalThis.__mockXrayVersion='test'
       return json({current:'test'})
@@ -1400,6 +1400,15 @@ cat > "$TMP/__driver.js" <<'JS'
       const priorRules=globalThis.__fwMutationCalls||0
       document.querySelector('#fw-add').click()
       const firewallAdd=await waitFor('#fw-add-dialog[open]')
+      const focusedPort=firewallAdd.querySelector('#fw-add-port')
+      if(document.activeElement!==focusedPort||getComputedStyle(focusedPort).outlineStyle!=='none'||
+         getComputedStyle(focusedPort).boxShadow==='none')
+        throw new Error('firewall port focus must use the panel ring')
+      firewallAdd.querySelector('#fw-add-close').click()
+      if(firewallAdd.open||(globalThis.__fwMutationCalls||0)!==priorRules)
+        throw new Error('close button must dismiss without a firewall write')
+      document.querySelector('#fw-add').click()
+      await waitFor('#fw-add-dialog[open]')
       firewallAdd.querySelector('#fw-add-port').value='53341'
       firewallAdd.querySelector('#fw-add-policy').value='allow'
       firewallAdd.querySelector('#fw-confirm-add').click()
@@ -1651,7 +1660,14 @@ cat > "$TMP/__driver.js" <<'JS'
       await updateXray()
       if(globalThis.__mockXrayVersion!=='test-next')
         throw new Error('Xray update did not confirm target running version')
+      globalThis.__mockRollbackPrevious=globalThis.__mockXrayVersion
       await checkXrayRollback()
+      if(hasXrayRollbackTarget({available:true,current:'v26.10.31',previous:'26.10.31'})||!document.querySelector('#xray-page-rollback').hidden||!document.querySelector('#xray-page-rollback').disabled)
+        throw new Error('same-version Xray rollback should not be offered')
+      globalThis.__mockRollbackPrevious=''
+      await checkXrayRollback()
+      if(document.querySelector('#xray-page-rollback').hidden)
+        throw new Error('a distinct prior Xray version must remain available')
       await rollbackXray()
       if(globalThis.__mockXrayVersion!=='test')
         throw new Error('Xray rollback did not confirm prior running version')
@@ -1662,7 +1678,7 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('GeoData update did not confirm persisted version')
       const configEditor=await waitFor('#xray-global-config')
       const configHelp=document.getElementById(configEditor.getAttribute('aria-describedby'))
-      if(!configHelp||!['全局分流','出站','「账号」页','会被移除','重启 Xray'].every(x=>configHelp.textContent.includes(x)))
+      if(getComputedStyle(configEditor).resize!=='none'||!configHelp||!['全局分流','出站','「账号」页','会被移除','重启 Xray'].every(x=>configHelp.textContent.includes(x)))
         throw new Error('the Xray editor must explain its scope, save behavior and restart')
       await loadGlobalXrayConfigV11(false)
       const altered={routing:{rules:[]},dns:{},outbounds:[],policy:{}}
@@ -1715,6 +1731,20 @@ cat > "$TMP/__driver.js" <<'JS'
          !document.querySelector('#credentials-form').elements.namedItem('newPassword') ||
          document.querySelector('#settings-form').elements.namedItem('newPassword'))
         throw new Error('panel layout moved or removed a required control')
+      const chartPath=document.querySelector('#network-sparkline')
+      const previousChartPath=chartPath.getAttribute('d'), previousChartSamples=state.networkHistory
+      state.networkHistory=[]
+      plotNetworkRate(0); plotNetworkRate(0)
+      if(chartPath.getAttribute('d')!=='M0.0 74.0 L300.0 74.0')
+        throw new Error('idle network should draw a flat baseline')
+      plotNetworkRate(2048)
+      if(!chartPath.getAttribute('d').endsWith('L300.0 14.0'))
+        throw new Error('nonzero measured network rate should produce a real point')
+      state.networkHistory=previousChartSamples
+      chartPath.setAttribute('d',previousChartPath)
+      if(!document.querySelector('#page-firewall .page-head #fw-engine-state')||
+         !document.querySelector('#page-firewall .page-head #fw-backend'))
+        throw new Error('firewall backend and state belong in the header')
       const headerIcons=['refresh-overview','fw-refresh','export-accounts','add-account','fw-add']
       if(headerIcons.some(id=>{
         const btn=document.getElementById(id),svg=btn.querySelector('svg[aria-hidden="true"]')
@@ -1819,6 +1849,9 @@ cat > "$TMP/__driver.js" <<'JS'
       const savedBackupTheme=document.documentElement.dataset.theme
       const backupFilename=await waitFor('#backup-list .backup-row b')
       const backupMetadata=await waitFor('#backup-list .backup-row small')
+      if(formatPanelTime(new Date(2026,10,28,21,0))!=='2026-11-28 21:00'||
+         !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · /.test(backupMetadata.textContent))
+        throw new Error('backup dates must use 24-hour YYYY-MM-DD HH:mm formatting')
       const bg=document.querySelector('#backup-list .backup-row')
       const backupList=document.querySelector('#backup-list')
       if(backupFilename.title!==backupFilename.textContent||getComputedStyle(backupFilename).whiteSpace!=='nowrap'||

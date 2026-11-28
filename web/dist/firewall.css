@@ -1,13 +1,10 @@
 
 /* Firewall management: visually consistent with X-port, no extra framework. */
-#page-firewall .fw-engine{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px;flex-wrap:wrap}
-#page-firewall .fw-engine strong{font-size:13px}
-#page-firewall .fw-engine small{font-size:11px;color:var(--muted);margin-right:8px}
 #page-firewall .fw-flag{font-size:11px;padding:5px 8px;border:1px solid rgba(93,224,219,.22);border-radius:7px;color:var(--cyan)}
 #page-firewall .fw-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
 #page-firewall .fw-stat{padding:16px 18px}
 #page-firewall .fw-stat small{display:block;font-size:11px;color:var(--muted)}
-#page-firewall .fw-stat strong{display:block;font-size:24px;margin-top:5px}
+#page-firewall .fw-stat strong{display:block;font-size:16px;font-variant-numeric:tabular-nums;margin-top:5px}
 #page-firewall .fw-workspace{min-width:0}
 #page-firewall .fw-tabs{display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);margin-bottom:15px}
 #page-firewall .fw-tab{background:transparent;border:0;border-bottom:2px solid transparent;padding:9px 13px;color:var(--muted);font-size:12px;cursor:pointer}
@@ -57,14 +54,16 @@
 #fw-add-dialog{width:min(490px,calc(100% - 24px));max-height:85vh;overflow:auto;color:#eaf1fb;border:1px solid var(--line);background:#10192a;padding:22px;border-radius:13px}
 #fw-add-dialog::backdrop{background:rgba(0,0,0,.68);backdrop-filter:blur(6px)}
 #fw-add-dialog h2{font-size:var(--dialog-title-font);margin:0 0 5px}
+#fw-add-dialog .fw-modal-head{position:relative;padding-inline-end:30px}
+#fw-add-dialog #fw-add-close{top:0;right:0;border-radius:var(--button-radius)}
+#fw-add-close:is(:hover,:focus-visible){background:rgba(126,155,191,.13);color:var(--soft)}
+#page-firewall #fw-add-port:focus-visible{outline:0;border-color:var(--button-focus,#0d9488);box-shadow:0 0 0 3px rgba(13,148,136,.18)}
 html[data-theme="light"] #page-firewall .fw-tab.active,html[data-theme="light"] #page-firewall .fw-filter button.active{color:#263c55}
 html[data-theme="light"] #page-firewall .fw-search,html[data-theme="light"] #page-firewall .fw-inline input,html[data-theme="light"] #page-firewall .fw-form input,html[data-theme="light"] #page-firewall .fw-form select,html[data-theme="light"] #page-firewall .fw-raw{background:#f8fafc;color:#364c66}
 html[data-theme="light"] #fw-add-dialog{color:#263c55;background:#fff}
 @media(max-width:850px){#page-firewall .fw-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){
- #page-firewall .fw-engine{gap:8px}
  #page-firewall .fw-stat{padding:12px}
- #page-firewall .fw-stat strong{font-size:21px}
  #page-firewall .fw-workspace{padding:14px}
  #page-firewall .fw-toolbar{align-items:stretch}
  #page-firewall .fw-actionline{width:100%}
@@ -111,7 +110,6 @@ html[data-theme="light"] #fw-add-dialog{color:#263c55;background:#fff}
 #page-firewall .fw-search{font-size:13px}
 #page-firewall .fw-flag{font-size:12px}
 #page-firewall .fw-mini{font-size:12px}
-#page-firewall .fw-stat small{font-size:12px}
 html[data-theme="light"] #page-firewall .fw-source{color:#345573;background:#f4f8fd;border-color:#cbd8e7}
 html[data-theme="light"] #page-firewall .fw-remark{color:#28415e}
 html[data-theme="light"] #page-firewall .fw-remark small{color:#536e8a}
@@ -254,7 +252,8 @@ html[data-theme="light"] #fw-detail-dialog .fw-detail-actions .btn.danger{
 #page-firewall .fw-switch:disabled{cursor:not-allowed;opacity:.48}
 #page-firewall .fw-switch-caption{color:#9babc1;font-size:10px}
 #page-firewall .fw-actions{display:flex;align-items:center;gap:4px;white-space:nowrap;flex-wrap:wrap}
-#page-firewall .fw-actions .btn{min-width:0;min-height:var(--compact-button-size);padding:6px 8px;font-size:var(--compact-button-font)}
+#page-firewall .fw-actions .btn{min-width:0;min-height:var(--compact-button-size);padding:6px 8px;font-size:var(--compact-button-font);border-color:transparent;background:transparent;color:var(--soft)}
+#page-firewall .fw-actions .btn:focus-visible{outline:2px solid var(--button-focus,#0d9488);outline-offset:1px}
 #page-firewall .fw-actions button:hover{background:rgba(112,211,232,.1)}
 #page-firewall .fw-preview-banner{padding:10px 14px;background:rgba(77,179,216,.08);border:1px solid rgba(77,179,216,.22);border-radius:9px;font-size:12px;color:#afd6ea;margin:0 0 14px;line-height:1.55}
 #fw-policy-dialog{width:min(540px,calc(100% - 24px));max-height:86vh;overflow:auto;border:1px solid rgba(133,165,204,.3);border-radius:15px;padding:24px;background:#121c2c;color:#e7f0fb;box-shadow:0 30px 90px rgba(0,0,0,.48)}
@@ -401,7 +400,11 @@ html[data-theme="light"] #page-firewall .fw-ip-cell span{color:#365c7d}
 }
 
 /* Compact rule summary without changing available filters or write protections. */
-#page-firewall .fw-engine{gap:10px 22px;justify-content:flex-start;padding:0 16px;margin:0 0 12px}
+#page-firewall .page-head{flex-wrap:wrap;gap:12px}
+#page-firewall .fw-head-actions{display:flex;align-items:flex-start;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-inline-start:auto;min-width:0}
+#page-firewall .fw-engine{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:38px;color:var(--soft);font-size:12px;overflow-wrap:anywhere}
+#page-firewall .fw-engine strong{font-size:12px}
+@media(max-width:700px){#page-firewall .fw-engine{min-height:44px}}
 #page-firewall .fw-flag{margin-left:3px}
 #page-firewall .fw-stats{gap:0;padding:0;border-radius:13px}
 #page-firewall .fw-stat{padding:12px 16px;min-width:0}

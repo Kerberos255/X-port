@@ -80,14 +80,20 @@ function renderXrayUpdateState(d,error=''){
  btn.disabled=!d.available;btn.textContent=d.available?'更新 Xray':'已是最新'
 }
 
+function hasXrayRollbackTarget(info){
+ const normalize=value=>String(value||'').trim().replace(/^v(?=\d)/i,'')
+ const target=normalize(info?.previous)
+ return Boolean(info?.available&&target&&target!==normalize(info.current))
+}
+
 async function checkXrayRollback(){
  try{xrayRollback=await api('/api/xray/rollback')}catch{xrayRollback=null}
- const b=$('#xray-page-rollback')
- if(b){b.disabled=!xrayRollback?.available;b.textContent=xrayRollback?.available?`回退到 ${xrayRollback.previous}`:'暂无上一版'}
+ const b=$('#xray-page-rollback'), available=hasXrayRollbackTarget(xrayRollback)
+ if(b){b.hidden=!available;b.disabled=!available;b.textContent=available?`回退到 ${xrayRollback.previous}`:'暂无上一版'}
 }
 
 async function rollbackXray(){
- if(!xrayRollback?.available){await checkXrayRollback();if(!xrayRollback?.available)return}
+ if(!hasXrayRollbackTarget(xrayRollback)){await checkXrayRollback();if(!hasXrayRollbackTarget(xrayRollback))return}
  const target=String(xrayRollback.previous||'')
  if(!await XportOperation.ask({
   title:'确认回退 Xray',

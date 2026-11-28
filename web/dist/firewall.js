@@ -102,7 +102,9 @@
   function render() {
     const data = state.data
     el('fw-backend').textContent = data ? ({firewalld:'firewalld',ufw:'UFW',nftables:'nftables（只读）',iptables:'iptables（只读）',none:'未检测到'}[data.backend] || data.backend) : '检测中'
-    el('fw-zone').textContent = data?.defaultZone || (data?.backend === 'ufw' ? 'UFW 规则' : '—')
+    const zone = data?.defaultZone || ''
+    el('fw-zone').textContent = zone
+    el('fw-zone-meta').hidden = !zone
     el('fw-engine-state').textContent = !data ? '—' : (!data.writable ? (data.active ? '只读 · 检查' : '只读 / 未启用') : (data.discoveryWarning ? '部分危险操作受限' : '● 可管理'))
     const diagnostic=el('fw-diagnostic')
     diagnostic.hidden = !data?.unsafeReason && !data?.discoveryWarning
@@ -447,6 +449,7 @@
   })
   // Handle the actual form submission rather than the deferred dialog close
   // event. This keeps confirmation and validation tied to the user's click.
+  el('fw-add-close').addEventListener('click',()=>el('fw-add-dialog').close())
   el('fw-add-dialog').querySelector('form').addEventListener('submit',async ev=>{
     ev.preventDefault()
     const action=ev.submitter?.value||''
