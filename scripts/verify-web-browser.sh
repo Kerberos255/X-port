@@ -1661,6 +1661,9 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockGeodataCurrent!=='test-next')
         throw new Error('GeoData update did not confirm persisted version')
       const configEditor=await waitFor('#xray-global-config')
+      const configHelp=document.getElementById(configEditor.getAttribute('aria-describedby'))
+      if(!configHelp||!['全局分流','出站','「账号」页','会被移除','重启 Xray'].every(x=>configHelp.textContent.includes(x)))
+        throw new Error('the Xray editor must explain its scope, save behavior and restart')
       await loadGlobalXrayConfigV11(false)
       const altered={routing:{rules:[]},dns:{},outbounds:[],policy:{}}
       configEditor.value=JSON.stringify(altered)
