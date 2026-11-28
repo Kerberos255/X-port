@@ -1312,6 +1312,21 @@ cat > "$TMP/__driver.js" <<'JS'
           throw new Error('switching back to VLESS did not restore REALITY fields')
         if(matrixName==='vmess'&&document.querySelector('#expert-reality-target'))
           throw new Error('VMess was presented with REALITY settings')
+        if(matrixName==='shadowsocks'){
+          const selected=matrixForm.elements.namedItem('method')
+          const serverKey=matrixForm.elements.namedItem('serverPassword')
+          const clientKey=matrixForm.elements.namedItem('password')
+          if(selected.value!=='2022-blake3-aes-256-gcm'||Array.from(selected.options).some(x=>x.value==='2022-blake3-chacha20-poly1305'))
+            throw new Error('Shadowsocks default or supported new account methods are wrong')
+          if(!serverKey||!clientKey||serverKey.value||clientKey.value)
+            throw new Error('New Shadowsocks account does not offer generated keys')
+          serverKey.value='old server fixture'
+          clientKey.value='old client fixture'
+          selected.value='2022-blake3-aes-128-gcm'
+          selected.dispatchEvent(new Event('change',{bubbles:true}))
+          if(serverKey.value||clientKey.value)
+            throw new Error('Changing the Shadowsocks method reuses incompatible keys')
+        }
       }
       const matrixNetwork=matrixForm.querySelector('#network-select')
       const matrixSecurity=matrixForm.querySelector('#security-select')

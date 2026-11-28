@@ -136,7 +136,14 @@ function accountProtocolFields(p,a={}){
  }
  if(p==='vmess')auth=editorLabelV9('VMess Security',`<select name="clientSecurity">${['auto','aes-128-gcm','chacha20-poly1305','none','zero'].map(x=>option(x,x,a.clientSecurity||'auto')).join('')}</select>`)
  if(p==='trojan')auth=editorLabelV9('Trojan 密码',`<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成">`)
- if(p==='shadowsocks')auth=editorLabelV9('加密方式',`<select name="method">${['chacha20-ietf-poly1305','aes-256-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'].map(x=>option(x,x,a.method||'chacha20-ietf-poly1305')).join('')}</select>`)+editorLabelV9('服务器密码',`<input name="serverPassword" value="${esc(a.serverPassword||'')}" placeholder="留空自动生成">`)+editorLabelV9('客户端密码',`<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成">`)
+ if(p==='shadowsocks'){
+  const preferred='2022-blake3-aes-256-gcm'
+  const methods=[preferred,'2022-blake3-aes-128-gcm','chacha20-ietf-poly1305','aes-256-gcm']
+  if(a.shadowsocksSingle)methods.push('2022-blake3-chacha20-poly1305')
+  if(a.method&&!methods.includes(a.method))methods.push(a.method)
+  const placeholder=a.id?'留空保留；更换加密方式时自动生成':'留空自动生成'
+  auth=editorLabelV9('加密方式',`<select name="method">${methods.map(x=>option(x,x,a.method||preferred)).join('')}</select>`)+editorLabelV9('服务器密码',`<input name="serverPassword" value="${esc(a.serverPassword||'')}" placeholder="${placeholder}">`)+(a.shadowsocksSingle?'':editorLabelV9('客户端密码',`<input name="password" value="${esc(a.password||'')}" placeholder="${placeholder}">`))
+ }
  if(p==='socks'||p==='http'){
   auth=editorLabelV9('用户名',`<input name="username" value="${esc(a.username||'')}">`)+editorLabelV9('密码',`<input name="password" value="${esc(a.password||'')}" placeholder="留空自动生成">`)
   return `<div class="protocol-auth-only-grid">${auth}</div>`
@@ -212,7 +219,14 @@ async function openAccountModalV3(a=null){
  refreshProtocolFields(full)
  const details=$('#account-advanced')
  if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details)}})
- $('#protocol-select')?.addEventListener('change',()=>{const p=$('#protocol-select').value;full={...full,protocol:p,credential:'',username:'',password:'',serverPassword:'',privateKey:'',shortId:'',serverName:'',dest:'',host:'',path:'',serviceName:'',network:'tcp',security:(p==='vless'||p==='trojan')?'reality':'none',flow:''};refreshProtocolFields(full)})
+ $('#protocol-select')?.addEventListener('change',()=>{const p=$('#protocol-select').value;full={...full,protocol:p,credential:'',username:'',password:'',serverPassword:'',method:'',privateKey:'',shortId:'',serverName:'',dest:'',host:'',path:'',serviceName:'',network:'tcp',security:(p==='vless'||p==='trojan')?'reality':'none',flow:''};refreshProtocolFields(full)})
+ $('#account-form').addEventListener('change',e=>{
+  if(e.target.name!=='method')return
+  for(const name of ['serverPassword','password']){
+   const input=e.currentTarget.elements.namedItem(name)
+   if(input)input.value=''
+  }
+ })
  $('#account-form').onsubmit=async e=>{
   e.preventDefault()
   const f=e.currentTarget

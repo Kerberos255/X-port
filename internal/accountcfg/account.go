@@ -44,40 +44,41 @@ type Input struct {
 }
 
 type View struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	Enabled        bool   `json:"enabled"`
-	DisabledReason string `json:"disabledReason,omitempty"`
-	Port           int    `json:"port"`
-	Protocol       string `json:"protocol"`
-	Credential     string `json:"credential,omitempty"`
-	Username       string `json:"username,omitempty"`
-	Password       string `json:"password,omitempty"`
-	ServerPassword string `json:"serverPassword,omitempty"`
-	ClientSecurity string `json:"clientSecurity,omitempty"`
-	Method         string `json:"method,omitempty"`
-	Flow           string `json:"flow,omitempty"`
-	Network        string `json:"network,omitempty"`
-	Security       string `json:"security,omitempty"`
-	ServerName     string `json:"serverName,omitempty"`
-	Dest           string `json:"dest,omitempty"`
-	PrivateKey     string `json:"privateKey,omitempty"`
-	ShortID        string `json:"shortId,omitempty"`
-	Host           string `json:"host,omitempty"`
-	Path           string `json:"path,omitempty"`
-	ServiceName    string `json:"serviceName,omitempty"`
-	QuotaBytes     int64  `json:"quotaBytes"`
-	ExpiryTime     int64  `json:"expiryTime"`
-	MonthlyReset   bool   `json:"monthlyReset"`
-	UpBytes        int64  `json:"upBytes"`
-	DownBytes      int64  `json:"downBytes"`
-	AllTime        int64  `json:"allTimeBytes"`
-	MonthUp        int64  `json:"monthUpBytes"`
-	MonthDown      int64  `json:"monthDownBytes"`
-	LifetimeUp     int64  `json:"lifetimeUpBytes"`
-	LifetimeDown   int64  `json:"lifetimeDownBytes"`
-	Editable       bool   `json:"editable"`
-	Tag            string `json:"tag"`
+	ID                int64  `json:"id"`
+	Name              string `json:"name"`
+	Enabled           bool   `json:"enabled"`
+	DisabledReason    string `json:"disabledReason,omitempty"`
+	Port              int    `json:"port"`
+	Protocol          string `json:"protocol"`
+	Credential        string `json:"credential,omitempty"`
+	Username          string `json:"username,omitempty"`
+	Password          string `json:"password,omitempty"`
+	ServerPassword    string `json:"serverPassword,omitempty"`
+	ClientSecurity    string `json:"clientSecurity,omitempty"`
+	Method            string `json:"method,omitempty"`
+	ShadowsocksSingle bool   `json:"shadowsocksSingle,omitempty"`
+	Flow              string `json:"flow,omitempty"`
+	Network           string `json:"network,omitempty"`
+	Security          string `json:"security,omitempty"`
+	ServerName        string `json:"serverName,omitempty"`
+	Dest              string `json:"dest,omitempty"`
+	PrivateKey        string `json:"privateKey,omitempty"`
+	ShortID           string `json:"shortId,omitempty"`
+	Host              string `json:"host,omitempty"`
+	Path              string `json:"path,omitempty"`
+	ServiceName       string `json:"serviceName,omitempty"`
+	QuotaBytes        int64  `json:"quotaBytes"`
+	ExpiryTime        int64  `json:"expiryTime"`
+	MonthlyReset      bool   `json:"monthlyReset"`
+	UpBytes           int64  `json:"upBytes"`
+	DownBytes         int64  `json:"downBytes"`
+	AllTime           int64  `json:"allTimeBytes"`
+	MonthUp           int64  `json:"monthUpBytes"`
+	MonthDown         int64  `json:"monthDownBytes"`
+	LifetimeUp        int64  `json:"lifetimeUpBytes"`
+	LifetimeDown      int64  `json:"lifetimeDownBytes"`
+	Editable          bool   `json:"editable"`
+	Tag               string `json:"tag"`
 }
 
 func New(in Input, fallbackPort int) (model.Account, error) {
@@ -97,6 +98,11 @@ func New(in Input, fallbackPort int) (model.Account, error) {
 		in.Protocol = "vless"
 	}
 	applyDefaults(&in)
+	if in.Protocol == "shadowsocks" {
+		if err := prepareShadowsocks(&in, false); err != nil {
+			return model.Account{}, err
+		}
+	}
 	if err := validateEditableInput(in); err != nil {
 		return model.Account{}, err
 	}
@@ -139,7 +145,20 @@ func Update(a model.Account, in Input) (model.Account, error) {
 	}
 	oldPort := a.Port
 	oldView, _ := ToView(a)
+	serverKey, clientKey := in.ServerPassword, in.Password
+	methodChanged := in.Method != "" && !strings.EqualFold(strings.TrimSpace(in.Method), oldView.Method)
 	mergeMissing(&in, oldView)
+	if in.Protocol == "shadowsocks" {
+		if methodChanged {
+			in.ServerPassword, in.Password = serverKey, clientKey
+		}
+		if err := prepareShadowsocks(&in, oldView.ShadowsocksSingle); err != nil {
+			return model.Account{}, err
+		}
+		if !oldView.ShadowsocksSingle && !shadowsocks2022(oldView.Method) && !shadowsocks2022(in.Method) && serverKey == "" {
+			in.ServerPassword = oldView.ServerPassword
+		}
+	}
 	// Existing non-REALITY accounts do not have a REALITY keypair to reuse.
 	// Generate it on first transition, just as the create path does, rather
 	// than saving an invalid stream or sharing a fixed preset secret.
@@ -276,7 +295,7 @@ func ShareURI(a model.Account, host string) (string, error) {
 		return u.String(), nil
 	case "shadowsocks":
 		password := v.Password
-		if strings.HasPrefix(v.Method, "2022-") && v.ServerPassword != "" && v.Password != "" {
+		if shadowsocks2022(v.Method) && v.ServerPassword != "" && v.Password != "" {
 			password = v.ServerPassword + ":" + v.Password
 		} else if password == "" {
 			password = v.ServerPassword
@@ -284,14 +303,13 @@ func ShareURI(a model.Account, host string) (string, error) {
 		if v.Method == "" || password == "" {
 			return "", errors.New("Shadowsocks method/password is empty")
 		}
-		user := base64.RawURLEncoding.EncodeToString([]byte(v.Method + ":" + password))
-		u := &url.URL{Scheme: "ss", Host: net.JoinHostPort(host, strconv.Itoa(v.Port)), User: url.User(user), Fragment: v.Name}
+		u := &url.URL{Scheme: "ss", Host: net.JoinHostPort(host, strconv.Itoa(v.Port)), Fragment: v.Name}
 		q, err := commonShareQuery(v)
 		if err != nil {
 			return "", err
 		}
 		u.RawQuery = q.Encode()
-		return u.String(), nil
+		return shadowsocksShareURL(u, v.Method, password), nil
 	case "vmess":
 		obj := map[string]any{"v": "2", "ps": v.Name, "add": host, "port": strconv.Itoa(v.Port), "id": v.Credential, "aid": "0", "scy": defaultString(v.ClientSecurity, "auto"), "net": defaultString(v.Network, "tcp"), "type": "none", "host": v.Host, "path": v.Path, "tls": securityForVMess(v.Security), "sni": v.ServerName}
 		b, _ := json.Marshal(obj)
@@ -346,15 +364,6 @@ func applyDefaults(in *Input) {
 			in.Security = "reality"
 		}
 	case "shadowsocks":
-		if in.Method == "" {
-			in.Method = "chacha20-ietf-poly1305"
-		}
-		if in.ServerPassword == "" {
-			in.ServerPassword = randomSecret(24)
-		}
-		if in.Password == "" {
-			in.Password = randomSecret(20)
-		}
 		if in.Security == "" {
 			in.Security = "none"
 		}
@@ -407,7 +416,9 @@ func buildProtocol(in Input) (string, string, error) {
 		if in.Method == "" || in.ServerPassword == "" {
 			return "", "", errors.New("Shadowsocks method and server password are required")
 		}
-		settings = map[string]any{"method": in.Method, "password": in.ServerPassword, "network": "tcp,udp", "clients": []any{map[string]any{"password": in.Password, "email": email}}}
+		client := map[string]any{}
+		setShadowsocksClient(client, in.Method, in.Password, email)
+		settings = map[string]any{"method": in.Method, "password": in.ServerPassword, "network": "tcp,udp", "clients": []any{client}}
 	case "socks":
 		settings = map[string]any{"auth": "password", "accounts": []any{map[string]any{"user": in.Username, "pass": in.Password}}, "udp": true, "ip": "127.0.0.1"}
 	case "http":
@@ -453,14 +464,19 @@ func updateProtocolJSON(a model.Account, in Input) (string, string, error) {
 		}
 		settings["clients"] = []any{clients}
 	case "shadowsocks":
-		settings["method"] = in.Method
-		settings["password"] = in.ServerPassword
 		clients, err := oneObjectOptional(settings, "clients")
 		if err != nil {
 			return "", "", err
 		}
+		oldMethod := stringValue(settings["method"])
+		if clients == nil || shadowsocks2022(oldMethod) || shadowsocks2022(in.Method) {
+			settings["method"] = in.Method
+			settings["password"] = in.ServerPassword
+		} else if in.ServerPassword != stringValue(settings["password"]) {
+			settings["password"] = in.ServerPassword
+		}
 		if clients != nil {
-			clients["password"], clients["email"] = in.Password, email
+			setShadowsocksClient(clients, in.Method, in.Password, email)
 			settings["clients"] = []any{clients}
 		}
 	case "socks", "http":
@@ -533,22 +549,26 @@ func buildStream(in Input, existing []byte) (string, error) {
 // preserveRealityList keeps the extra values written by the advanced editor
 // when the base account editor updates the first SNI or Short ID.
 func preserveRealityList(raw any, primary string) []string {
- values := []string{primary}
- var existing []string
- switch list := raw.(type) {
- case []any:
-  for _, value := range list {
-   if str, ok := value.(string); ok { existing = append(existing, str) }
-  }
- case []string:
-  existing = list
- }
- if len(existing)>1 {
-  for _, value := range existing[1:] {
-   if value!="" && value!=primary { values=append(values,value) }
-  }
- }
- return values
+	values := []string{primary}
+	var existing []string
+	switch list := raw.(type) {
+	case []any:
+		for _, value := range list {
+			if str, ok := value.(string); ok {
+				existing = append(existing, str)
+			}
+		}
+	case []string:
+		existing = list
+	}
+	if len(existing) > 1 {
+		for _, value := range existing[1:] {
+			if value != "" && value != primary {
+				values = append(values, value)
+			}
+		}
+	}
+	return values
 }
 
 func applyTransport(stream map[string]any, in Input) {
@@ -616,14 +636,16 @@ func extractProtocolView(v *View, settings map[string]any) bool {
 		}
 		return true
 	case "shadowsocks":
-		v.Method = stringValue(settings["method"])
 		v.ServerPassword = stringValue(settings["password"])
 		client, err := oneObjectOptional(settings, "clients")
 		if err != nil {
 			return false
 		}
+		v.Method = effectiveShadowsocksMethod(settings, client)
 		if client != nil {
 			v.Password = stringValue(client["password"])
+		} else {
+			v.ShadowsocksSingle = true
 		}
 		return v.Method != "" && (v.ServerPassword != "" || v.Password != "")
 	case "socks", "http":
@@ -703,11 +725,24 @@ func rotateCredential(a *model.Account, name string, port int) error {
 		if err != nil {
 			return err
 		}
+		method := effectiveShadowsocksMethod(settings, client)
+		var password string
+		if shadowsocks2022(method) {
+			size, err := shadowsocksKeySize(method, client == nil)
+			if err != nil {
+				return err
+			}
+			password = newShadowsocksKey(size)
+		} else if client != nil {
+			password = randomSecret(20)
+		} else {
+			password = randomSecret(24)
+		}
 		if client != nil {
-			client["password"], client["email"] = randomSecret(20), email
+			setShadowsocksClient(client, method, password, email)
 			settings["clients"] = []any{client}
 		} else {
-			settings["password"] = randomSecret(24)
+			settings["password"] = password
 		}
 	case "socks", "http":
 		account, err := oneObject(settings, "accounts")
@@ -724,24 +759,36 @@ func rotateCredential(a *model.Account, name string, port int) error {
 	// A clone must not share the source inbound's REALITY private key or
 	// Short IDs. These are server-side authentication material, just like the
 	// client UUID/password above.
-	if strings.ToLower(a.Protocol)=="vless" || strings.ToLower(a.Protocol)=="trojan" {
+	if strings.ToLower(a.Protocol) == "vless" || strings.ToLower(a.Protocol) == "trojan" {
 		stream := map[string]any{}
-		if err := json.Unmarshal([]byte(defaultJSON(a.StreamSettingsJSON)),&stream);err!=nil{return err}
-		if strings.ToLower(stringValue(stream["security"]))=="reality" {
-			r,ok:=stream["realitySettings"].(map[string]any)
-			if !ok {return errors.New("cannot clone REALITY account without realitySettings")}
-			private,_,err:=newX25519Keypair()
-			if err!=nil {return fmt.Errorf("generate clone REALITY keypair: %w",err)}
-			r["privateKey"]=private
-			count:=1
-			if ids,ok:=r["shortIds"].([]any);ok&&len(ids)>0 {count=len(ids)}
-			fresh:=make([]string,count)
-			for i:=range fresh {fresh[i]=newShortID()}
-			r["shortIds"]=fresh
-			stream["realitySettings"]=r
-			raw,err:=json.Marshal(stream)
-			if err!=nil{return err}
-			a.StreamSettingsJSON=string(raw)
+		if err := json.Unmarshal([]byte(defaultJSON(a.StreamSettingsJSON)), &stream); err != nil {
+			return err
+		}
+		if strings.ToLower(stringValue(stream["security"])) == "reality" {
+			r, ok := stream["realitySettings"].(map[string]any)
+			if !ok {
+				return errors.New("cannot clone REALITY account without realitySettings")
+			}
+			private, _, err := newX25519Keypair()
+			if err != nil {
+				return fmt.Errorf("generate clone REALITY keypair: %w", err)
+			}
+			r["privateKey"] = private
+			count := 1
+			if ids, ok := r["shortIds"].([]any); ok && len(ids) > 0 {
+				count = len(ids)
+			}
+			fresh := make([]string, count)
+			for i := range fresh {
+				fresh[i] = newShortID()
+			}
+			r["shortIds"] = fresh
+			stream["realitySettings"] = r
+			raw, err := json.Marshal(stream)
+			if err != nil {
+				return err
+			}
+			a.StreamSettingsJSON = string(raw)
 		}
 	}
 	return nil
