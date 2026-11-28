@@ -26,6 +26,16 @@ type Manager struct {
 	BaseConfigJSON string
 }
 
+// StatsServer follows the active manager configuration, including a
+// successful hot change or a rollback of the API port.
+func (m *Manager) StatsServer() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	port := m.APIPort
+	if port <= 0 { port = 10085 }
+	return fmt.Sprintf("127.0.0.1:%d", port)
+}
+
 func (m *Manager) Apply(accounts []model.Account) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -35,10 +45,22 @@ func (m *Manager) Apply(accounts []model.Account) error {
 func (m *Manager) ApplyWithAPIPort(accounts []model.Account, port int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	previous := m.APIPort
-	m.APIPort = port
+	return m.applyRuntimeConfigLocked(accounts, port, m.BaseConfigJSON)
+}
+
+// ApplyWithRuntimeConfig replaces the restore-sensitive settings under the
+// same lock as config generation and StatsServer.
+func (m *Manager) ApplyWithRuntimeConfig(accounts []model.Account, port int, base string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.applyRuntimeConfigLocked(accounts, port, base)
+}
+
+func (m *Manager) applyRuntimeConfigLocked(accounts []model.Account, port int, base string) error {
+	oldPort, oldBase := m.APIPort, m.BaseConfigJSON
+	m.APIPort, m.BaseConfigJSON = port, base
 	if err := m.applyLocked(accounts); err != nil {
-		m.APIPort = previous
+		m.APIPort, m.BaseConfigJSON = oldPort, oldBase
 		return err
 	}
 	return nil

@@ -26,7 +26,7 @@ func (r *StatsReader) ReadAndReset(ctx context.Context) (map[string]Traffic, err
 	server := strings.TrimSpace(r.Server); if server == "" { server = "127.0.0.1:10085" }
 	timeout := r.Timeout; if timeout <= 0 { timeout = 5*time.Second }
 	ctx, cancel := context.WithTimeout(ctx, timeout); defer cancel()
-	out, err := exec.CommandContext(ctx, r.BinaryPath, "api", "statsquery", "--server="+server, "--reset=true").CombinedOutput()
+	out, err := exec.CommandContext(ctx, r.BinaryPath, "api", "statsquery", "--server="+server, "--pattern=inbound>>>", "--reset=true").CombinedOutput()
 	if ctx.Err()!=nil { return nil, ctx.Err() }
 	if err!=nil { return nil, fmt.Errorf("query Xray stats: %w: %s",err,strings.TrimSpace(string(out))) }
 	return ParseInboundStats(out)

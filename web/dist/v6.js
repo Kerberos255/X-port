@@ -57,24 +57,57 @@ refreshProtocolFieldsV3=function(full){
  if(!full.id&&details)details.addEventListener('toggle',()=>{if(details.open){const n=net?.value||'tcp',security=sec?.value||'none';details.dataset.loaded='1';details._expertData=syntheticExpertV6(p,n,security);const c=$('#expert-content');if(c)c.innerHTML=renderExpertV3(details._expertData)}})
 }
 
+function accountQuotaCardV6(a){
+ const quota=Number(a.quotaBytes||0)
+ const monthly=quota>0&&Boolean(a.monthlyReset)
+ const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):''
+ return `<section class="quota-card full" aria-labelledby="account-quota-title">
+ <div class="quota-card-heading"><h3 id="account-quota-title">配额与有效期</h3><span class="quota-mode" id="account-quota-mode"></span></div>
+ <div class="quota-controls">
+ <label>流量上限 / GB<input name="quota" type="number" min="0" step="any" value="${quota?quota/1073741824:''}" placeholder="0 = 不限"></label>
+ <label>到期时间<input name="expiry" type="datetime-local" value="${expiry}"></label>
+ </div>
+ <div class="quota-reset-control">${editorPolicyV5('monthlyReset','每月 1 日重置配额',monthly)}</div>
+ </section>`
+}
+function bindAccountQuotaV6(form){
+ const card=form.querySelector('.quota-card')
+ const quota=form.elements.namedItem('quota'),monthly=form.elements.namedItem('monthlyReset')
+ const badge=card.querySelector('.quota-mode')
+ const sync=()=>{
+  monthly.disabled=!(Number(quota.value)>0)
+  if(monthly.disabled)monthly.checked=false
+  const mode=monthly.disabled?'unlimited':monthly.checked?'monthly':'manual'
+  if(card.dataset.mode===mode)return
+  card.dataset.mode=mode
+  badge.textContent={unlimited:'不限流量',monthly:'月度配额',manual:'不自动重置'}[mode]
+ }
+ quota.addEventListener('input',sync)
+ monthly.addEventListener('change',sync)
+ sync()
+}
 function accountFormHTMLV6(a={}){
  const p=String(a.protocol||'vless').toLowerCase(),editing=Boolean(a.id)
  if(editing&&!a.editable)return `<div class="modal-title"><span>IMPORTED ACCOUNT</span><h2>${esc(a.name)}</h2></div><div class="readonly-note"><p>该账号包含当前内置编辑器不支持的配置，X-port 会保持原始 Xray 配置不变。</p></div>`
- const expiry=a.expiryTime?new Date(Number(a.expiryTime)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):'',qgb=a.quotaBytes?(Number(a.quotaBytes)/1073741824).toFixed(2):'',enabled=editing?Boolean(a.enabled):true
+ const enabled=editing?Boolean(a.enabled):true
  const range=a._portMin&&a._portMax?`${a._portMin}–${a._portMax}`:`${xportPortRangeV6.min}–${xportPortRangeV6.max}`
- return `<div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><form id="account-form" class="form-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label>端口<input name="port" type="number" min="1" max="65535" value="${a.port||''}" placeholder="留空自动分配"><small class="account-port-note">自动端口范围 ${esc(range)}</small></label><label>流量上限 / GB<input name="quota" type="number" min="0" step="0.1" value="${qgb}" placeholder="0 = 不限"></label><label>到期时间<input name="expiry" type="datetime-local" value="${expiry}"></label><div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details><div class="account-editor-footer full"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}${editorPolicyV5('monthlyReset','每月 1 日自动清零',Boolean(a.monthlyReset))}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
+ return `<div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><form id="account-form" class="form-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label>端口<input name="port" type="number" min="1" max="65535" value="${a.port||''}" placeholder="留空自动分配"><small class="account-port-note">自动分配范围 ${esc(range)}</small></label>${accountQuotaCardV6(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details><div class="account-editor-footer full"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
 }
 accountFormHTMLV3=accountFormHTMLV6
 
 openAccountModalV3=async function(a=null){
  let full=a||{}
- if(a?.id){try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}}
+ if(a?.id){
+  try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}
+  try{const d=await api('/api/settings');full={...full,_portMin:d.portMin,_portMax:d.portMax}}catch{}
+ }
  else{
   try{const d=await api('/api/accounts/port-suggestion');full={...full,port:d.port,_portMin:d.min,_portMax:d.max};xportPortRangeV6={min:d.min,max:d.max}}
   catch{try{const d=await api('/api/settings');xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000};full={...full,_portMin:xportPortRangeV6.min,_portMax:xportPortRangeV6.max}}catch{}}
  }
  openModal(accountFormHTMLV6(full));if(full.id&&!full.editable)return
  $('#cancel-form').onclick=closeModal
+ bindAccountQuotaV6($('#account-form'))
  refreshProtocolFieldsV3(full)
  const details=$('#account-advanced')
  if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details)}})
@@ -169,36 +202,47 @@ openAccountModalV3=async function(a=null){
 }
 openAccountModal=openAccountModalV3
 
-function settingsCredentialChangedV6(f){return String(formValue(f,'adminUsername')).trim()!==xportSettingsAdminV6||String(formValue(f,'newPassword')).length>0}
-function syncAdminReauthV6(){
- const f=$('#settings-form');if(!f)return
- const changed=settingsCredentialChangedV6(f);let wrap=$('#settings-current-password-wrap')
- if(changed&&!wrap){const anchor=f.elements.namedItem('newPassword')?.closest('label');anchor?.insertAdjacentHTML('afterend','<label id="settings-current-password-wrap" class="admin-reauth">确认当前密码*<input name="currentPassword" type="password" autocomplete="current-password" required></label>')}
- if(!changed&&wrap)wrap.remove()
+function settingsCredentialChangedV6(f){
+ return String(formValue(f,'adminUsername')).trim()!==xportSettingsAdminV6||String(formValue(f,'newPassword')).length>0
 }
-async function loadSettingsV6(){
+function syncAdminReauthV6(){
+ const f=$('#credentials-form'),changed=Boolean(f.dataset.ready)&&settingsCredentialChangedV6(f)
+ const wrap=$('#settings-current-password-wrap'),current=f.elements.namedItem('currentPassword')
+ wrap.hidden=!changed
+ current.disabled=!changed
+ current.required=changed
+ if(!changed)current.value=''
+ f.querySelector('button[type="submit"]').disabled=!changed||f.dataset.submitting==='1'
+}
+async function loadSettingsV6({networkOnly=false}={}){
+ const f=$('#settings-form'),credentials=$('#credentials-form')
  try{
-  const d=await api('/api/settings'),f=$('#settings-form'),listen=parsePanelListenV6(d.panelListen)
-  xportPanelListenHostV6=listen.host;xportSettingsAdminV6=String(d.adminUsername||'');xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000}
-  for(const [k,v] of Object.entries(d)){if(k==='panelListen'||k==='currentPassword')continue;const el=f.elements.namedItem(k);if(el)el.value=v??''}
-  f.elements.namedItem('panelListen').value=listen.port;f.elements.namedItem('newPassword').value='';$('#settings-current-password-wrap')?.remove()
+  const d=await api('/api/settings'),listen=parsePanelListenV6(d.panelListen)
+  xportPanelListenHostV6=listen.host
+  xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000}
+  for(const [k,v] of Object.entries(d)){
+   if(k==='panelListen')continue
+   const el=f.elements.namedItem(k);if(el)el.value=v??''
+  }
+  f.elements.namedItem('panelListen').value=listen.port
+  f.dataset.ready='1'
+  f.querySelector('button[type="submit"]').disabled=false
+  if(!networkOnly){
+   xportSettingsAdminV6=String(d.adminUsername||'')
+   credentials.reset()
+   credentials.elements.namedItem('adminUsername').value=xportSettingsAdminV6
+   credentials.dataset.ready='1'
+   syncAdminReauthV6()
+  }
  }catch(e){toast(e.message,true)}
 }
 async function saveSettingsV6(e){
  e.preventDefault()
  const f=e.currentTarget
- if(f.dataset.submitting==='1')return
+ if(!f.dataset.ready||f.dataset.submitting==='1')return
  const port=String(formValue(f,'panelListen')||'').trim()
  if(!/^\d+$/.test(port)||Number(port)<1||Number(port)>65535){
   toast('面板端口必须是 1–65535',true);return
- }
- const changing=settingsCredentialChangedV6(f)
- const current=changing?String(formValue(f,'currentPassword')||''):''
- if(changing&&!current){
-  syncAdminReauthV6()
-  f.elements.namedItem('currentPassword')?.focus()
-  toast('修改管理员账号或密码时需要确认当前密码',true)
-  return
  }
  const body={panelListen:joinPanelListenV6(xportPanelListenHostV6,port),
   panelBasePath:formValue(f,'panelBasePath'),panelDomain:formValue(f,'panelDomain'),
@@ -206,41 +250,64 @@ async function saveSettingsV6(e){
   xrayApiPort:Number(formValue(f,'xrayApiPort')),
   portMin:Number(formValue(f,'portMin')),portMax:Number(formValue(f,'portMax')),
   defaultRealitySni:formValue(f,'defaultRealitySni'),
-  defaultRealityDest:formValue(f,'defaultRealityDest'),
-  adminUsername:formValue(f,'adminUsername'),currentPassword:current,
-  newPassword:formValue(f,'newPassword')}
- const fields=['panelListen','panelBasePath','panelDomain','panelCertFile',
-  'panelKeyFile','xrayApiPort','portMin','portMax','defaultRealitySni','defaultRealityDest']
+  defaultRealityDest:formValue(f,'defaultRealityDest')}
  const readMatches=async()=>{
   const d=await api('/api/settings')
-  return fields.every(key=>String(d[key]??'')===String(body[key]??''))
+  return Object.keys(body).every(key=>String(d[key]??'')===String(body[key]??''))
  }
  f.dataset.submitting='1'
  const button=f.querySelector('button[type="submit"]')
- if(button)button.disabled=true
+ button.disabled=true
  try{
   const result=await XportOperation.run({
    title:'正在保存系统设置',detail:'提交面板参数并核对最新配置',
-   perform:()=>changing
-    ?api('/api/settings',{method:'PUT',body:JSON.stringify(body)})
-    :applyConfirmedMutationV3(
-     ()=>api('/api/settings',{method:'PUT',body:JSON.stringify(body)}),readMatches,
-     {requireXray:false}),
-   // Credential changes may invalidate the current session immediately.
-   verify:changing?undefined:async()=>{if(!await readMatches())throw uncertainMutationV3('系统设置未在最新配置中确认')}
+   perform:()=>applyConfirmedMutationV3(
+    ()=>api('/api/settings',{method:'PUT',body:JSON.stringify(body)}),readMatches,
+    {requireXray:false}),
+   verify:async()=>{if(!await readMatches())throw uncertainMutationV3('系统设置未在最新配置中确认')}
   })
-  if(changing){
-   const pw=f.elements.namedItem('currentPassword'),newPw=f.elements.namedItem('newPassword')
-   if(pw)pw.value=''
-   if(newPw)newPw.value=''
-  }else await loadSettingsV6()
+  await loadSettingsV6({networkOnly:true})
   toast(result.value?.restartRequired||result.restartRequired?'设置已保存，重启 X-port 后生效':'设置已保存')
  }catch(err){toast((err.applied||err.uncertain?'设置结果未确认：':'')+err.message,true)}
- finally{f.dataset.submitting='0';if(button)button.disabled=false}
+ finally{f.dataset.submitting='0';button.disabled=false}
+}
+async function saveCredentialsV6(e){
+ e.preventDefault()
+ const f=e.currentTarget
+ if(!f.dataset.ready||f.dataset.submitting==='1'||!settingsCredentialChangedV6(f))return
+ const body={adminUsername:String(formValue(f,'adminUsername')).trim(),
+  currentPassword:String(formValue(f,'currentPassword')),newPassword:String(formValue(f,'newPassword'))}
+ if(!body.adminUsername||!body.currentPassword){
+  syncAdminReauthV6()
+  f.elements.namedItem(body.adminUsername?'currentPassword':'adminUsername').focus()
+  toast('请填写管理员用户名和当前密码',true);return
+ }
+ if(body.newPassword){
+  const n=new TextEncoder().encode(body.newPassword).length
+  if(!body.newPassword.trim()||n<12||n>72){
+   toast('新密码不能为空白，长度须为 12–72 字节',true);return
+  }
+ }
+ f.dataset.submitting='1'
+ syncAdminReauthV6()
+ try{
+  await XportOperation.run({
+   title:'正在更新登录凭据',detail:'验证当前密码并更新管理员登录',
+   perform:()=>api('/api/settings/credentials',{method:'PUT',body:JSON.stringify(body)})
+  })
+  xportSettingsAdminV6=body.adminUsername
+  f.reset()
+  f.elements.namedItem('adminUsername').value=xportSettingsAdminV6
+  toast('登录凭据已更新')
+ }catch(err){
+  toast((err.status&&err.status<500?'':'未确认凭据更新结果，请先核对登录状态：')+err.message,true)
+ }finally{f.dataset.submitting='0';syncAdminReauthV6()}
 }
 function initV6(){
- loadSettings=loadSettingsV6
- const f=$('#settings-form');if(f){f.onsubmit=saveSettingsV6;f.querySelector('.listen-hint')?.remove();f.elements.namedItem('adminUsername')?.addEventListener('input',syncAdminReauthV6);f.elements.namedItem('newPassword')?.addEventListener('input',syncAdminReauthV6)}
+ $('#settings-form').onsubmit=saveSettingsV6
+ const credentials=$('#credentials-form')
+ credentials.onsubmit=saveCredentialsV6
+ for(const name of ['adminUsername','newPassword'])credentials.elements.namedItem(name).addEventListener('input',syncAdminReauthV6)
  const add=$('#add-account');if(add)add.onclick=()=>void openAccountModalV3()
 }
 document.addEventListener('DOMContentLoaded',initV6)

@@ -38,7 +38,7 @@
 .account-toggle:disabled{opacity:.55;cursor:wait}
 .icon-btn.danger-icon{color:#ee8894;border-color:rgba(238,124,137,.18);background:rgba(238,124,137,.035)}
 .icon-btn.danger-icon:hover{color:#ffb0b8;border-color:rgba(238,124,137,.38);background:rgba(238,124,137,.08)}
-#sum-traffic{font-size:13px;white-space:nowrap}
+
 .xport-update-panel{margin-top:14px}
 #xray-page-rollback{margin-left:8px}
-@media(max-width:700px){.account-row .account-name{grid-column:1!important}.account-row .enable-cell{grid-column:2;grid-row:1;justify-self:end}.account-row>.port-cell{grid-row:2}.account-row>.protocol-cell{grid-row:2}.account-row>.usage-cell{grid-row:3}.account-row .row-actions{grid-row:4}.account-toggle{width:38px;height:22px}.account-toggle i{width:14px;height:14px}.account-toggle.on i{left:19px}#sum-traffic{font-size:10px;white-space:normal}.summary-strip b{overflow-wrap:anywhere}}
+@media(max-width:700px){.account-row .account-name{grid-column:1!important}.account-row .enable-cell{grid-column:2;grid-row:1;justify-self:end}.account-row>.port-cell{grid-row:2}.account-row>.protocol-cell{grid-row:2}.account-row>.usage-cell{grid-row:3}.account-row .row-actions{grid-row:4}.account-toggle{width:38px;height:22px}.account-toggle i{width:14px;height:14px}.account-toggle.on i{left:19px}.summary-strip b{overflow-wrap:anywhere}}

@@ -144,11 +144,17 @@ function injectGlobalXrayEditorV11(){
  const panel=document.createElement('article')
  panel.className='panel global-xray-panel'
  panel.id='xray-global-config-panel'
- panel.innerHTML=`<div class="panel-head"><div><span class="kicker">ADVANCED CONFIG</span><h2>全局 Xray 高级配置</h2></div><span id="xray-global-state" class="status"><i></i>未读取</span></div>
+ panel.innerHTML=`<div class="panel-head"><div><span class="kicker">ADVANCED CONFIG</span><h2>全局 Xray 高级配置</h2></div><div class="button-row compact xray-editor-tools"><span id="xray-global-state" class="status"><i></i>未读取</span><button id="format-xray-global" class="btn ghost" type="button">格式化</button></div></div>
   <p class="muted tiny">api / stats / inbounds 由 X-port 管理，不允许在该入口覆盖；可编辑 routing / dns / outbounds / policy。</p>
-  <textarea id="xray-global-config" class="global-config-editor" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
+  <textarea id="xray-global-config" class="global-config-editor" aria-label="全局 Xray 高级配置 JSON" spellcheck="false" placeholder='{"routing":{},"dns":{},"outbounds":[],"policy":{}}'></textarea>
   <div class="button-row global-config-actions"><button id="reload-xray-global" class="btn ghost" type="button">重新读取</button><button id="save-xray-global" class="btn primary" type="button">验证并应用</button></div>`
  log.parentNode.insertBefore(panel,log)
+ panel.querySelector('#format-xray-global').onclick=()=>{
+  const editor=panel.querySelector('#xray-global-config')
+  if(!editor.value.trim())return
+  try{editor.value=JSON.stringify(parseGlobalXrayEditorV11(),null,2)}
+  catch(err){toast(err.message,true)}
+ }
  panel.querySelector('#reload-xray-global').onclick=()=>loadGlobalXrayConfigV11(true)
  panel.querySelector('#save-xray-global').onclick=saveGlobalXrayConfigV11
 }

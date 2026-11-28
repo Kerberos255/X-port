@@ -24,6 +24,8 @@
 - **Xray** — service status, logs, core and GeoData updates, config validation and rollback.
 - **System** — panel settings, compressed backups, import/download, transactional restore and verified self-update with a restart watchdog.
 
+The Accounts page switches between monthly and lifetime totals. Limited accounts reset quota usage; unlimited accounts reset the current month’s displayed traffic without clearing lifetime totals or monthly history. Backups include monthly history. Month boundaries use the server time zone. Totals cover current X-port accounts, not the entire server.
+
 ## Interface previews
 
 | Accounts · dark | REALITY advanced options · dark |
@@ -64,7 +66,7 @@ See [terminal manager documentation](docs/terminal-manager.md) and the [latest r
 
 - Creating an account does **not** automatically open VPS firewall or cloud security-group ports.
 - Keep SSH/console recovery access before changing management or firewall rules. Different firewall managers cannot provide atomic cross-process changes.
-- Backups contain sensitive account data and administrator password hashes; handle them securely.
+- Backups contain sensitive account data and administrator password hashes; handle them securely. If an older archive lacks the raw Xray account configuration, X-port rejects it before restoring any data. Export a fresh archive after upgrading the original panel, or retain the original database for recovery.
 - For lawful personal use and small deployments, not multi-tenant or mission-critical hosting. Provided **as is** under [AGPL-3.0](LICENSE) without warranty.
 
 ## Development

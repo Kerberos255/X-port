@@ -179,7 +179,8 @@ cat > "$TMP/__mock.js" <<'JS'
     }
     if (path === '/api/accounts/1/traffic/reset' && method === 'POST') {
       globalThis.__mockAccountResetCalls++
-      account.upBytes=0;account.downBytes=0
+      if(account.quotaBytes){account.upBytes=0;account.downBytes=0}
+      else{account.monthUpBytes=0;account.monthDownBytes=0}
       return json({ok:true})
     }
     if (path === '/api/accounts/1' && method === 'DELETE') {
@@ -202,6 +203,8 @@ cat > "$TMP/__mock.js" <<'JS'
         supportsHttpHeader:body.network==='tcp',supportsXhttp:body.network==='xhttp'})
       return json(account)
     }
+    if (path === '/api/accounts/1/traffic' && method === 'GET')
+      return json({since:'2026-11-14',months:[{month:'2026-11',up:123,down:234,status:'partial'},{month:'2026-10',up:0,down:0,status:'unrecorded'}]})
     if (path === '/api/accounts/1' && method === 'GET') return json(account)
     if (path === '/api/accounts/2' && method === 'PUT') {
       if(globalThis.__mockEditMaintenanceBusy>0){
@@ -401,8 +404,19 @@ cat > "$TMP/__mock.js" <<'JS'
       return json({current:globalThis.__mockGeodataCurrent})
     }
     if (path === '/api/settings' && method === 'PUT') {
-      Object.assign(globalThis.__mockSettings,JSON.parse(init.body||'{}'))
+      const settingsPayload=JSON.parse(init.body||'{}')
+      if(['adminUsername','newPassword','currentPassword'].some(k=>k in settingsPayload))
+        return json({error:'credentials must be sent separately'},400)
+      Object.assign(globalThis.__mockSettings,settingsPayload)
       return json({restartRequired:false})
+    }
+    if (path === '/api/settings/credentials' && method === 'PUT') {
+      const payload=JSON.parse(init.body||'{}')
+      if(Object.keys(payload).sort().join()!=='adminUsername,currentPassword,newPassword')
+        return json({error:'unexpected keys'},400)
+      if(payload.currentPassword!=='test-current-password')return json({error:'current password is incorrect'},403)
+      globalThis.__mockSettings.adminUsername=payload.adminUsername
+      return json({ok:true,sessionRotated:true})
     }
     if (path === '/api/settings') return json(globalThis.__mockSettings)
     if (path === '/api/backups/import' && method === 'POST') {
@@ -563,7 +577,19 @@ cat > "$TMP/__driver.js" <<'JS'
       if (!popup.hidden) throw new Error('hover popup must hide after leaving ring')
       gauges[0].click()
       if (gauges[0].getAttribute('aria-expanded') !== 'true') throw new Error('ring click did not pin details')
-      await loadOverview(false,true)
+      let detailsUpdates=0
+      const marker=Symbol('manual overview request'),originalAPI=api,originalFacts=renderOverviewFacts
+      try{
+        api=async (...args)=>{
+          const request=originalAPI(...args)
+          api=originalAPI
+          const result=await request
+          return {...result,system:{...result.system,[marker]:true}}
+        }
+        renderOverviewFacts=sys=>{if(sys[marker])detailsUpdates++;originalFacts(sys)}
+        await loadOverview(false,true)
+      }finally{api=originalAPI;renderOverviewFacts=originalFacts}
+      if(detailsUpdates!==1)throw new Error('overview refresh should render server details only once, got '+detailsUpdates)
       if (gauges[0].getAttribute('aria-expanded') !== 'true' || popup.hidden) throw new Error('refresh unpinned details')
       document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
       if (!popup.hidden) throw new Error('Escape did not close popup')
@@ -571,13 +597,99 @@ cat > "$TMP/__driver.js" <<'JS'
       document.querySelector('#page-overview .status-gauge-title').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
       if (!popup.hidden) throw new Error('outside click did not close popup')
       state.overview.system.hostIPv6 = ''
-      renderServerDetailsV10()
+      renderOverviewFacts(state.overview.system)
       if (document.querySelector('#server-details .is-ipv6')) throw new Error('IPv6 row should hide when absent')
       state.overview.system.hostIPv6 = '2001:db8::1234'
       state.overview.system.hostAddress = '2001:db8::1234'
-      renderServerDetailsV10()
+      renderOverviewFacts(state.overview.system)
       if (document.querySelector('#server-details .is-ipv6')) throw new Error('IPv6-only server must not show duplicate address')
       document.querySelector('#nav [data-page="accounts"]').click()
+
+      const mock=globalThis.__mockAccount
+      Object.assign(mock,{monthUpBytes:123,monthDownBytes:234,allTimeBytes:890,lifetimeUpBytes:300,lifetimeDownBytes:590,upBytes:80,downBytes:123})
+      await loadAccounts()
+      const usage=await waitFor('.traffic-account')
+      if(!usage.textContent.includes('357 B')||!usage.textContent.includes('累计 890 B')||getComputedStyle(usage.querySelector('.mini-bar')).visibility!=='hidden')
+        throw new Error('unlimited account mixes quota with actual month or shows a progress bar')
+      const resetMonthButton=document.querySelector('.account-row [data-act="reset"]')
+      if(resetMonthButton?.getAttribute('aria-label')!=='重置本月流量')
+        throw new Error('unlimited account is missing the monthly display reset')
+      const lifetimeOffset=cell=>cell.lastElementChild.getBoundingClientRect().top-cell.getBoundingClientRect().top
+      const unlimitedLifetimeOffset=lifetimeOffset(usage)
+      const checkSummaryAlignment=()=>{
+        const metrics=['sum-total','sum-active','sum-traffic','sum-monthly'].map(id=>document.getElementById(id))
+        const expected=metrics[0].getBoundingClientRect().top
+        const size=getComputedStyle(metrics[0]).fontSize
+        if(metrics.some(n=>Math.abs(n.getBoundingClientRect().top-expected)>1||getComputedStyle(n).fontSize!==size))
+          throw new Error('summary values no longer share size and vertical alignment')
+      }
+      checkSummaryAlignment()
+      const checkTrafficSummary=(period,up,down,total)=>{
+        if(document.querySelector('#sum-traffic-direction-label').textContent!==period+'上传 / 下载'||
+           document.querySelector('#sum-traffic-label').textContent!==period+'流量'||
+           document.querySelector('#sum-traffic-up').textContent!==up||
+           document.querySelector('#sum-traffic-down').textContent!==down||
+           document.querySelector('#sum-monthly').textContent!==total)
+          throw new Error('summary does not show a consistent traffic period')
+      }
+      checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
+      const allPeriod=document.querySelector('#traffic-period [data-period="all"]')
+      allPeriod.click()
+      checkTrafficSummary('累计','↑ 300 B','↓ 590 B','890 B')
+      if(allPeriod.getAttribute('aria-pressed')!=='true'||!document.querySelector('#sum-traffic-coverage').hidden)
+        throw new Error('cumulative selection or complete coverage is wrong')
+      checkSummaryAlignment()
+      Object.assign(mock,{allTimeBytes:990})
+      await loadAccounts()
+      checkTrafficSummary('累计','↑ 300 B','↓ 590 B','990 B')
+      const coverage=document.querySelector('#sum-traffic-coverage')
+      if(coverage.hidden||!coverage.textContent.includes('100 B'))
+        throw new Error('legacy combined traffic gap is not disclosed')
+      Object.assign(mock,{allTimeBytes:890})
+      document.querySelector('#traffic-period [data-period="month"]').click()
+      checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
+      if(!coverage.hidden) throw new Error('lifetime gap leaked into monthly summary')
+      document.querySelector('.traffic-account').click()
+      await waitForTextContains('#account-traffic-detail','未记录')
+      if(!document.querySelector('#account-traffic-detail').textContent.includes('自开始记录日起'))
+        throw new Error('history did not distinguish partial and unrecorded months')
+      document.querySelector('#modal-close').click()
+      const monthResetBefore=globalThis.__mockAccountResetCalls
+      document.querySelector('.account-row [data-act="reset"]').click()
+      await new Promise(resolve=>setTimeout(resolve,60))
+      if(globalThis.__mockAccountResetCalls!==monthResetBefore) throw new Error('canceling reset wrote traffic')
+      globalThis.__fwConfirmResult=true
+      document.querySelector('.account-row [data-act="reset"]').click()
+      await waitForTextContains('#toast','本月流量已重置')
+      globalThis.__fwConfirmResult=false
+      if(globalThis.__mockAccountResetCalls!==monthResetBefore+1||mock.allTimeBytes!==890||
+         mock.lifetimeUpBytes!==300||mock.lifetimeDownBytes!==590||mock.upBytes!==80||mock.downBytes!==123)
+        throw new Error('monthly reset changed cumulative or quota data')
+      checkTrafficSummary('本月','↑ 0 B','↓ 0 B','0 B')
+      Object.assign(mock,{monthUpBytes:123,monthDownBytes:234})
+      Object.assign(mock,{quotaBytes:900,monthlyReset:true})
+      await loadAccounts()
+      const finite=await waitFor('.traffic-account')
+      if(!finite.textContent.includes('203 B / 900 B')||!finite.textContent.includes('累计 890 B')||
+         getComputedStyle(finite.querySelector('.mini-bar')).visibility!=='visible'||finite.textContent.includes('357 B'))
+        throw new Error('monthly quota row must show quota usage and lifetime traffic as separate values')
+      const finiteLifetimeOffset=lifetimeOffset(finite)
+      Object.assign(mock,{monthlyReset:false})
+      await loadAccounts()
+      const noAutoReset=await waitFor('.traffic-account')
+      if(!noAutoReset.textContent.includes('203 B / 900 B')||!noAutoReset.textContent.includes('累计 890 B')||
+         noAutoReset.textContent.includes('每月 1 日重置'))
+        throw new Error('non-monthly quota row must show lifetime traffic without a reset schedule')
+      if([finiteLifetimeOffset,lifetimeOffset(noAutoReset)].some(offset=>Math.abs(offset-unlimitedLifetimeOffset)>1))
+        throw new Error('lifetime line shifts by quota mode')
+      const toolbar=document.querySelector('.account-row .account-actions')
+      const buttons=[...toolbar.querySelectorAll('button')]
+      if(buttons.map(b=>b.dataset.act).join()!=='toggle,edit,clone,share,reset,delete'||
+         buttons.some(b=>!b.getAttribute('aria-label'))||
+         buttons.slice(1).some(b=>!b.querySelector('svg[aria-hidden="true"]')))
+        throw new Error('account actions must be ordered, labeled and grouped with the switch')
+      Object.assign(mock,{quotaBytes:0,monthlyReset:false,monthUpBytes:0,monthDownBytes:0,allTimeBytes:0,lifetimeUpBytes:0,lifetimeDownBytes:0,upBytes:0,downBytes:0})
+      await loadAccounts()
 
       const accountSubtitle = await waitFor('.account-row .account-name small')
       if (parseFloat(getComputedStyle(accountSubtitle).fontSize) < 11) throw new Error('account subtitle too small')
@@ -643,8 +755,69 @@ cat > "$TMP/__driver.js" <<'JS'
       const edit = await waitFor('.account-row button[data-act="edit"]')
       edit.click()
       await waitFor('#account-form')
+      const enabledInput=document.querySelector('#account-form input[name="enabled"]')
+      const enabledCopy=enabledInput.closest('.editor-policy').lastElementChild
+      const enabledTrack=enabledInput.nextElementSibling
+      const initiallyEnabled=enabledInput.checked
+      enabledCopy.click()
+      if(enabledInput.checked!==initiallyEnabled) throw new Error('enable copy toggled the switch')
+      enabledTrack.click()
+      if(enabledInput.checked===initiallyEnabled) throw new Error('enable track did not toggle')
+      enabledTrack.click()
+      const monthSwitch=document.querySelector('#account-form input[name="monthlyReset"]')
+      if(!monthSwitch.disabled) throw new Error('unlimited account can toggle monthly quota reset')
+      const quotaCard=document.querySelector('.quota-card')
+      const quotaTestRect=s=>document.querySelector(s).getBoundingClientRect()
+      const quotaTestSameRow=(a,b)=>Math.abs(a.top-b.top)<=1&&Math.abs(a.height-b.height)<=1&&a.left<b.left
+      const quotaRect=quotaTestRect('.quota-card [name=quota]')
+      const expiryRect=quotaTestRect('.quota-card [name=expiry]')
+      const resetRect=quotaTestRect('.quota-card .quota-reset-control')
+      if(!quotaTestSameRow(quotaRect,expiryRect)||resetRect.top<quotaRect.bottom||!resetRect.height)
+        throw new Error('expiry and quota are not aligned above the reset row')
+      if(quotaCard.querySelector('.quota-mode').textContent!=='不限流量')
+        throw new Error('wrong badge for unlimited quota')
+      const quotaTestNetwork=document.querySelector('#network-select'),quotaTestSecurity=document.querySelector('#security-select')
+      const quotaTestChange=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}))}
+      if(quotaTestSecurity.value!=='tls'||!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||
+         !quotaTestSameRow(quotaTestRect('#security-select'),quotaTestRect('[name=flow]')))
+        throw new Error('RAW/TLS must place Flow in the third aligned column')
+      quotaTestChange(quotaTestSecurity,'none')
+      if(!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||quotaTestRect('[name=flow]').height)
+        throw new Error('RAW/NONE must only render the transport and security columns')
+      quotaTestChange(quotaTestSecurity,'tls')
+      for(const network of ['xhttp','ws']){
+        quotaTestChange(quotaTestNetwork,network)
+        if(!quotaTestSameRow(quotaTestRect('#network-select'),quotaTestRect('#security-select'))||
+           !quotaTestSameRow(quotaTestRect('[name=host]'),quotaTestRect('[name=path]'))||
+           Math.abs(quotaTestRect('[name=host]').left-quotaTestRect('#network-select').left)>1||
+           quotaTestRect('[name=host]').top<quotaTestRect('#network-select').bottom||quotaTestRect('[name=flow]').height)
+          throw new Error(network+' must render Host and Path directly below two aligned selectors')
+      }
+      quotaTestChange(quotaTestNetwork,'tcp')
+      if(quotaTestSecurity.value!=='tls'||!quotaTestSameRow(quotaTestRect('#security-select'),quotaTestRect('[name=flow]')))
+        throw new Error('returning to RAW/TLS did not restore the Flow column')
+      const quotaInput=document.querySelector('#account-form input[name="quota"]')
+      quotaInput.value='100'
+      quotaInput.dispatchEvent(new Event('input'))
+      monthSwitch.closest('.editor-policy').lastElementChild.click()
+      if(monthSwitch.checked||monthSwitch.disabled) throw new Error('monthly copy toggled switch or positive quota did not enable it')
+      monthSwitch.nextElementSibling.click()
+      if(!monthSwitch.checked) throw new Error('monthly quota switch track did not toggle')
+      if(quotaCard.querySelector('.quota-mode').textContent!=='月度配额'||
+         quotaCard.querySelector('.quota-reset-control').textContent.trim()!=='每月 1 日重置配额')
+        throw new Error('wrong monthly badge or reset label is not concise')
+      quotaInput.value='0'
+      quotaInput.dispatchEvent(new Event('input'))
+      if(monthSwitch.checked||!monthSwitch.disabled) throw new Error('unlimited did not disable and clear monthly quota reset')
       const advanced = await waitFor('#account-advanced')
       advanced.querySelector('summary').click()
+      const proxySwitch=await waitFor('#expert-proxy')
+      const proxyCopy=proxySwitch.parentElement.querySelector('.proxy-protocol-copy')
+      proxyCopy.click()
+      if(proxySwitch.checked) throw new Error('advanced PROXY copy toggled checkbox')
+      proxySwitch.click()
+      if(!proxySwitch.checked) throw new Error('advanced PROXY control did not toggle')
+      proxySwitch.click()
       const fallback = await waitFor('.fallback-section')
       const dest = fallback.querySelector('[data-fallback-key="dest"]')?.value || ''
       if (dest !== '80') throw new Error(`fallback dest=${dest}`)
@@ -840,6 +1013,7 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('progress did not close after refreshed account list')
       // Traffic reset must confirm the account's actual zeroed counters.
       accountToggle.disabled=false
+      globalThis.__mockAccount.quotaBytes=10000
       globalThis.__mockAccount.upBytes=800
       globalThis.__mockAccount.downBytes=700
       await loadAccounts()
@@ -1423,16 +1597,109 @@ cat > "$TMP/__driver.js" <<'JS'
       await saveGlobalXrayConfigV11()
       if(!sameJSONV3(globalThis.__mockGlobalConfig,altered))
         throw new Error('Xray global editor did not persist exact changed JSON')
+      configEditor.value='{"dns":{}}'
+      document.querySelector('#format-xray-global').click()
+      if(configEditor.value!==JSON.stringify({dns:{}},null,2)||!sameJSONV3(globalThis.__mockGlobalConfig,altered))
+        throw new Error('formatting must change only the editor draft')
+      configEditor.value='{broken'
+      document.querySelector('#format-xray-global').click()
+      if(configEditor.value!=='{broken'||!document.querySelector('#toast').textContent.includes('JSON 格式错误'))
+        throw new Error('formatting invalid JSON must preserve the draft and explain the error')
+      if(!document.querySelector('.xray-runtime #restart-xray') ||
+         document.querySelector('#page-system .system-maintenance') ||
+         !document.querySelector('#settings-form .system-listen-note') ||
+         document.querySelectorAll('.services .service-icon svg').length!==2 ||
+         !document.querySelector('.health-panel .health-icon svg'))
+        throw new Error('expected overview icons, Xray runtime controls and focused system settings')
+      const prevTheme=document.documentElement.dataset.theme
+      const logos=[...document.querySelectorAll('.brand .brand-mark')]
+      for(const [theme,tile,frame,stroke,node] of [['light','rgba(0, 0, 0, 0)','rgb(207, 217, 229)','rgb(15, 23, 42)','rgb(13, 148, 136)'],
+                                                  ['dark','rgb(23, 32, 51)','rgb(41, 53, 72)','rgb(241, 245, 249)','rgb(45, 212, 191)']]){
+        applyTheme(theme)
+        if(logos.some(logo=>{
+          const rect=logo.querySelector('rect'),lines=[...logo.querySelectorAll('line')],dot=logo.querySelector('circle')
+          return rect.getAttribute('rx')!=='9.5'||getComputedStyle(rect).fill!==tile||getComputedStyle(rect).stroke!==frame||
+            lines.length!==2||getComputedStyle(lines[0]).stroke!=='rgb(100, 116, 139)'||
+            getComputedStyle(lines[1]).stroke!==stroke||getComputedStyle(lines[1]).strokeWidth!=='2.5px'||
+            getComputedStyle(dot).fill!==node||dot.getAttribute('r')!=='2.3'||
+            (theme==='light'&&!getComputedStyle(logo).backgroundImage.includes('rgb(241, 245, 249)'))
+        }))throw new Error('sidebar and login must use the two-tone X mark with the theme palette')
+      }
+      applyTheme(prevTheme)
       document.querySelector('#nav [data-page="overview"]').click()
+      for(const id of ['refresh-overview','fw-refresh']){
+        const refresh=document.getElementById(id)
+        if(!refresh.classList.contains('page-refresh')||refresh.type!=='button'||
+           !refresh.querySelector('svg[aria-hidden="true"]')||!refresh.getAttribute('aria-label')?.startsWith('刷新'))
+          throw new Error('page refresh control must use the accessible shared style: '+id)
+      }
+      if(document.querySelectorAll('.brand .brand-mark > svg circle').length!==2 ||
+         !document.querySelector('#page-overview .overview-primary > .traffic-panel') ||
+         !document.querySelector('#page-overview .overview-secondary > .services') ||
+         !document.querySelector('#page-firewall .panel.fw-stats > .fw-stat:nth-child(4)') ||
+         !document.querySelector('#page-xray .xray-layout > .geodata-panel') ||
+         !document.querySelector('#page-system .system-support > #xport-self-update') ||
+         !document.querySelector('#credentials-form').elements.namedItem('newPassword') ||
+         document.querySelector('#settings-form').elements.namedItem('newPassword'))
+        throw new Error('panel layout moved or removed a required control')
+      const headerIcons=['refresh-overview','fw-refresh','export-accounts','add-account','fw-add']
+      if(headerIcons.some(id=>{
+        const btn=document.getElementById(id),svg=btn.querySelector('svg[aria-hidden="true"]')
+        return !btn.classList.contains('icon-label')||!svg||svg.getAttribute('viewBox')!=='0 0 24 24'||
+          svg.getAttribute('stroke-width')!=='1.7'||getComputedStyle(svg).width!=='17px'
+      }))throw new Error('header actions must share the same outline-icon geometry')
+      const buttonTheme=document.documentElement.dataset.theme
+      const primaryIds=['add-account','fw-add','xray-page-do-update','update-geodata','create-backup','save-xray-global']
+      for(const [theme,color] of [['light','rgb(15, 118, 110)'],['dark','rgb(22, 119, 111)']]){
+        applyTheme(theme)
+        for(const id of primaryIds){
+          const button=document.getElementById(id),disabled=button.disabled
+          button.disabled=false
+          const style=getComputedStyle(button),bg=style.backgroundColor,fg=style.color
+          button.disabled=disabled
+          if(bg!==color||fg!=='rgb(255, 255, 255)')throw new Error('primary action differs from theme palette: '+id+' '+theme)
+        }
+      }
+      applyTheme(buttonTheme)
+      if(innerWidth>=701){
+        const main=document.querySelector('#app>main'), sidebar=document.querySelector('#app>.sidebar')
+        if(getComputedStyle(main).overflowY!=='auto'||Math.abs(main.getBoundingClientRect().bottom-sidebar.getBoundingClientRect().bottom)>1||
+           document.documentElement.scrollHeight>innerHeight+1||main.scrollTop!==0)
+          throw new Error('desktop panel must scroll independently and reset on navigation')
+      }
+      if(innerWidth>=1281){
+        const rect=sel=>document.querySelector('#page-overview '+sel).getBoundingClientRect()
+        const server=rect('.server-panel'), health=rect('.health-panel'), services=rect('.services'), traffic=rect('.traffic-panel')
+        if(Math.abs(server.top-health.top)>1||Math.abs(server.bottom-services.bottom)>1||
+           Math.abs(traffic.left-server.left)>1||Math.abs(traffic.right-services.right)>1)
+          throw new Error('overview card edges are not aligned')
+      }
       document.querySelector('#refresh-overview').click()
       await waitForTextContains('#toast','服务器状态已刷新')
       document.querySelector('#nav [data-page="system"]').click()
       await loadSettingsV6()
       const settingsForm=document.querySelector('#settings-form')
+      const credentialForm=document.querySelector('#credentials-form')
+      const user=credentialForm.elements.namedItem('adminUsername')
+      const newPw=credentialForm.elements.namedItem('newPassword')
+      const currentPw=credentialForm.elements.namedItem('currentPassword')
+      const oldUser=user.value
+      user.value='test-renamed-admin';newPw.value='test-changed-password'
+      user.dispatchEvent(new Event('input',{bubbles:true}))
+      if(currentPw.disabled||!currentPw.required)throw new Error('credential edits must ask for the current password')
       settingsForm.elements.namedItem('portMin').value='20001'
       await settingsForm.onsubmit({preventDefault(){},currentTarget:settingsForm})
-      if(Number(globalThis.__mockSettings.portMin)!==20001)
-        throw new Error('system settings save did not persist the changed port minimum')
+      if(Number(globalThis.__mockSettings.portMin)!==20001||globalThis.__mockSettings.adminUsername!==oldUser||newPw.value!=='test-changed-password')
+        throw new Error('saving network settings must neither change credentials nor clear their draft')
+      settingsForm.elements.namedItem('portMin').value='20002'
+      currentPw.value='incorrect'
+      await credentialForm.onsubmit({preventDefault(){},currentTarget:credentialForm})
+      if(globalThis.__mockSettings.adminUsername!==oldUser)throw new Error('wrong password changed credentials')
+      currentPw.value='test-current-password'
+      await credentialForm.onsubmit({preventDefault(){},currentTarget:credentialForm})
+      if(globalThis.__mockSettings.adminUsername!=='test-renamed-admin'||Number(globalThis.__mockSettings.portMin)!==20001||
+         settingsForm.elements.namedItem('portMin').value!=='20002'||newPw.value||currentPw.value||!currentPw.disabled)
+        throw new Error('credential update must only change login credentials, keep network draft and clear secret inputs')
       // Create/import/delete backup controls must mutate and verify named rows.
       const backupBefore=globalThis.__mockBackupCalls
       await createBackup()
@@ -1445,6 +1712,11 @@ cat > "$TMP/__driver.js" <<'JS'
       const backupFilename=await waitFor('#backup-list .backup-row b')
       const backupMetadata=await waitFor('#backup-list .backup-row small')
       const bg=document.querySelector('#backup-list .backup-row')
+      const backupList=document.querySelector('#backup-list')
+      if(backupFilename.title!==backupFilename.textContent||getComputedStyle(backupFilename).whiteSpace!=='nowrap'||
+         getComputedStyle(backupList).overflowY!=='auto'||
+         [...bg.querySelectorAll('button')].some(b=>getComputedStyle(b).borderTopWidth!=='0px'||b.getBoundingClientRect().right>backupList.getBoundingClientRect().right))
+        throw new Error('backup list must preserve full name and all borderless actions within the card')
       const contrast=(fg,bg)=>{
         const rgb=x=>(x.match(/\\d+(?:\\.\\d+)?/g)||[]).slice(0,3).map(Number)
         const l=x=>{
@@ -1716,7 +1988,7 @@ cat > "$TMP/__driver.js" <<'JS'
       editedRow().click()
       const reopenedEdited=await waitFor('#account-form')
       if(reopenedEdited.querySelector('input[name="name"]').value!=='reality-edited-browser'||
-         reopenedEdited.querySelector('input[name="quota"]').value!=='2.00')
+         Number(reopenedEdited.querySelector('input[name="quota"]').value)!==2)
         throw new Error('edited name/quota not restored on reopen')
       reopenedEdited.querySelector('#account-advanced').open=true
       await waitFor('#expert-reality-template')

@@ -1,0 +1,184 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+const trafficCoverageKey = "traffic_history_since"
+
+type MonthlyTraffic struct {
+	AccountKey      string `json:"accountKey,omitempty"`
+	Month           string `json:"month"`
+	Up              int64  `json:"up"`
+	Down            int64  `json:"down"`
+	DisplayBaseUp   int64  `json:"displayBaseUp,omitempty"`
+	DisplayBaseDown int64  `json:"displayBaseDown,omitempty"`
+}
+
+func (s *Store) migrateTraffic() error {
+	_, err := s.db.Exec(`
+UPDATE accounts SET traffic_key=lower(hex(randomblob(16))) WHERE traffic_key='';
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_traffic_identity ON accounts(traffic_key);
+CREATE TABLE IF NOT EXISTS account_monthly_traffic (
+  account_key TEXT NOT NULL,
+  month TEXT NOT NULL,
+  up_bytes INTEGER NOT NULL CHECK(up_bytes >= 0),
+  down_bytes INTEGER NOT NULL CHECK(down_bytes >= 0),
+  display_base_up INTEGER NOT NULL DEFAULT 0,
+  display_base_down INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(account_key, month)
+);
+INSERT OR IGNORE INTO settings(key,value) VALUES (?,?);`, trafficCoverageKey, time.Now().Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"display_base_up", "display_base_down"} {
+		if err := s.ensureColumn("account_monthly_traffic", name, name+" INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResetMonthDisplay advances only the display baseline, leaving the raw monthly
+// ledger and lifetime counters intact. No row is needed for a month with no traffic.
+func (s *Store) ResetMonthDisplay(accountID int64, month string) error {
+	_, err := s.db.Exec(`UPDATE account_monthly_traffic SET display_base_up=up_bytes,display_base_down=down_bytes
+		WHERE month=? AND account_key=(SELECT traffic_key FROM accounts WHERE id=?)`, month, accountID)
+
+	return err
+}
+
+// RecordTraffic settles the new quota period before applying the first batch of
+// the month. Quota, lifetime and monthly accounting commit together.
+func (s *Store) RecordTraffic(deltas []TrafficDelta, now time.Time) error {
+	month := now.Format("2006-01")
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE accounts SET up_bytes=CASE WHEN last_monthly_reset='' THEN up_bytes ELSE 0 END,
+		down_bytes=CASE WHEN last_monthly_reset='' THEN down_bytes ELSE 0 END, last_monthly_reset=?
+		WHERE quota_bytes > 0 AND monthly_reset=1 AND last_monthly_reset < ?`, month, month); err != nil {
+		return err
+	}
+	for _, d := range deltas {
+		if d.Up < 0 || d.Down < 0 {
+			return errors.New("traffic delta cannot be negative")
+		}
+		if d.Tag == "" || d.Up == 0 && d.Down == 0 {
+			continue
+		}
+		if _, err = tx.Exec(`INSERT INTO account_monthly_traffic(account_key,month,up_bytes,down_bytes)
+			SELECT traffic_key,?,?,? FROM accounts WHERE tag=?
+			ON CONFLICT(account_key,month) DO UPDATE SET up_bytes=up_bytes+excluded.up_bytes,down_bytes=down_bytes+excluded.down_bytes`, month, d.Up, d.Down, d.Tag); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`UPDATE accounts SET
+			up_bytes=up_bytes+CASE WHEN quota_bytes>0 THEN ? ELSE 0 END,
+			down_bytes=down_bytes+CASE WHEN quota_bytes>0 THEN ? ELSE 0 END,
+			all_time_bytes=all_time_bytes+?, updated_at=? WHERE tag=?`, d.Up, d.Down, d.Up+d.Down, now.UnixMilli(), d.Tag); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) TrafficCoverage() (string, error) {
+	since, _, err := s.Setting(trafficCoverageKey)
+	return since, err
+}
+
+type AccountTrafficTotals struct {
+	MonthUp, MonthDown       int64
+	LifetimeUp, LifetimeDown int64
+}
+
+// AccountTraffic aggregates only recorded directions. Legacy combined totals
+// cannot be split and are retained separately in accounts.all_time_bytes.
+func (s *Store) AccountTraffic(month string) (map[int64]AccountTrafficTotals, error) {
+	rows, err := s.db.Query(`SELECT a.id,
+		SUM(CASE WHEN t.month=? THEN t.up_bytes-t.display_base_up ELSE 0 END),
+		SUM(CASE WHEN t.month=? THEN t.down_bytes-t.display_base_down ELSE 0 END),
+		SUM(t.up_bytes),SUM(t.down_bytes)
+		FROM account_monthly_traffic t JOIN accounts a ON a.traffic_key=t.account_key
+		GROUP BY a.id`, month, month)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]AccountTrafficTotals{}
+	for rows.Next() {
+		var id int64
+		var t AccountTrafficTotals
+		if err := rows.Scan(&id, &t.MonthUp, &t.MonthDown, &t.LifetimeUp, &t.LifetimeDown); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AccountCreatedAt(accountID int64) (int64, error) {
+	var createdAt int64
+	err := s.db.QueryRow(`SELECT created_at FROM accounts WHERE id=?`, accountID).Scan(&createdAt)
+	return createdAt, err
+}
+
+func (s *Store) AccountMonthlyTraffic(accountID int64, from, through string) ([]MonthlyTraffic, error) {
+	var key string
+	if err := s.db.QueryRow(`SELECT traffic_key FROM accounts WHERE id=?`, accountID).Scan(&key); err != nil {
+		return nil, err
+	}
+	return monthlyRows(s.db.Query(`SELECT '',month,up_bytes,down_bytes,display_base_up,display_base_down FROM account_monthly_traffic WHERE account_key=? AND month BETWEEN ? AND ? ORDER BY month DESC`, key, from, through))
+}
+
+const allMonthlyTrafficQuery = `SELECT account_key,month,up_bytes,down_bytes,display_base_up,display_base_down FROM account_monthly_traffic ORDER BY account_key,month`
+
+func monthlyRows(rows *sql.Rows, err error) ([]MonthlyTraffic, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MonthlyTraffic{}
+	for rows.Next() {
+		var t MonthlyTraffic
+		if err := rows.Scan(&t.AccountKey, &t.Month, &t.Up, &t.Down, &t.DisplayBaseUp, &t.DisplayBaseDown); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func restoreMonthlyTraffic(tx *sql.Tx, records []MonthlyTraffic) error {
+	if _, err := tx.Exec(`DELETE FROM account_monthly_traffic`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)`, trafficCoverageKey, time.Now().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	for _, t := range records {
+		if _, err := time.Parse("2006-01", t.Month); err != nil || t.Up < 0 || t.Down < 0 || t.AccountKey == "" ||
+			t.DisplayBaseUp < 0 || t.DisplayBaseUp > t.Up || t.DisplayBaseDown < 0 || t.DisplayBaseDown > t.Down {
+			return errors.New("invalid monthly traffic record")
+		}
+		res, err := tx.Exec(`INSERT INTO account_monthly_traffic(account_key,month,up_bytes,down_bytes,display_base_up,display_base_down)
+			SELECT traffic_key,?,?,?,?,? FROM accounts WHERE traffic_key=?`, t.Month, t.Up, t.Down, t.DisplayBaseUp, t.DisplayBaseDown, t.AccountKey)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("monthly traffic record does not match an account")
+		}
+	}
+	return nil
+}

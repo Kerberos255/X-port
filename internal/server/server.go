@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/accounts/{id}", s.require(http.HandlerFunc(s.updateAccount)))
 	mux.Handle("DELETE /api/accounts/{id}", s.require(http.HandlerFunc(s.deleteAccount)))
 	mux.Handle("POST /api/accounts/{id}/clone", s.require(http.HandlerFunc(s.cloneAccount)))
+	mux.Handle("GET /api/accounts/{id}/traffic", s.require(http.HandlerFunc(s.accountTrafficHistory)))
 	mux.Handle("POST /api/accounts/{id}/traffic/reset", s.require(http.HandlerFunc(s.resetTraffic)))
 	mux.Handle("GET /api/accounts/{id}/share", s.require(http.HandlerFunc(s.shareAccount)))
 	mux.Handle("GET /api/accounts/{id}/qr", s.require(http.HandlerFunc(s.qrAccount)))
@@ -123,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/backups/{name}", s.require(http.HandlerFunc(s.deleteBackup)))
 	mux.Handle("GET /api/settings", s.require(http.HandlerFunc(s.getSettings)))
 	mux.Handle("PUT /api/settings", s.require(http.HandlerFunc(s.updateSettings)))
+	mux.Handle("PUT /api/settings/credentials", s.require(http.HandlerFunc(s.updateCredentials)))
 	s.registerExtraRoutes(mux)
 	if s.static != nil {
 		files := http.FileServerFS(s.static)

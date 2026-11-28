@@ -23,6 +23,6 @@ func TestMonthlyResetReenablesOnlyQuotaSuspendedAccount(t *testing.T) {
 
 func TestMonthlyResetDoesNotEnableManualDisable(t *testing.T) {
 	st,err:=store.Open(filepath.Join(t.TempDir(),"db.sqlite"));if err!=nil{t.Fatal(err)};defer st.Close()
-	a,err:=accountcfg.New(accountcfg.Input{Name:"B",Enabled:false,Port:21002,Protocol:"vless",ServerName:"example.com",MonthlyReset:true},21002);if err!=nil{t.Fatal(err)};a.UpBytes=42;a.AllTimeBytes=42;a.LastMonthlyReset="2026-02"
+	a,err:=accountcfg.New(accountcfg.Input{Name:"B",Enabled:false,Port:21002,Protocol:"vless",ServerName:"example.com",QuotaBytes:100,MonthlyReset:true},21002);if err!=nil{t.Fatal(err)};a.UpBytes=42;a.AllTimeBytes=42;a.LastMonthlyReset="2026-02"
 	if err:=st.ReplaceAccounts([]model.Account{a});err!=nil{t.Fatal(err)};svc:=NewAccounts(st,&fakeApply{});if err:=svc.ApplyTraffic(nil,time.Date(2026,3,2,8,0,0,0,time.Local));err!=nil{t.Fatal(err)};got,_:=st.Accounts();if got[0].Enabled||got[0].DisabledReason!="manual"||got[0].UpBytes!=0||got[0].AllTimeBytes!=42{t.Fatalf("manual disable changed: %+v",got[0])}
 }

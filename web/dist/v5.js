@@ -28,7 +28,7 @@ if(typeof createAdvancedV3==='function'){
 // Replacing it here would pin Advanced to the persisted transport mode.
 
 function editorPolicyV5(name,label,checked){
- return `<label class="editor-policy"><input name="${name}" type="checkbox" ${checked?'checked':''}><span class="editor-policy-track"><i></i></span><span>${label}</span></label>`
+ return `<span class="editor-policy"><label class="editor-policy-control"><input name="${name}" type="checkbox" role="switch" aria-label="${label}" ${checked?'checked':''}><span class="editor-policy-track" aria-hidden="true"><i></i></span></label><span class="editor-policy-copy">${label}</span></span>`
 }
 
 accountFormHTMLV3=function(a={}){
@@ -71,54 +71,4 @@ openAccountModalV3=async function(a=null){
    closeModal();await loadAccounts();await loadOverview();await loadOnlineConnectionsV3(false);toast(full.id?'账号已更新':'账号已创建')
   }catch(x){toast(x.message,true);b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
  }
-}
-
-/* Account list switch state stays entirely inside the switch. */
-if(typeof renderAccountsV3==='function'){
- const renderAccountsV5Base=renderAccountsV3
- renderAccountsV3=function(){
-  const out=renderAccountsV5Base()
-  $$('.account-toggle').forEach(b=>{
-   const on=b.classList.contains('on')
-   let label=b.querySelector('.account-toggle-state')
-   if(!label){label=document.createElement('span');label.className='account-toggle-state';b.appendChild(label)}
-   label.textContent=on?'开':'关'
-  })
-  return out
- }
-}
-
-function arrangeOverviewV5(){
- const grid=$('.overview-grid');if(!grid)return
- const server=$('.server-panel',grid),services=$('.services',grid),traffic=$('.traffic-panel',grid),health=$('.health-panel',grid),update=$('.update-panel',grid)
- if(update)update.style.display='none'
- ;[server,services,traffic,health].filter(Boolean).forEach(el=>grid.appendChild(el))
-}
-function formatBootV5(v){const n=Number(v||0);return n?new Date(n).toLocaleString():'—'}
-function renderServerDetailsV5(){
- const panel=$('.server-panel'),sys=state.overview?.system||{};if(!panel)return
- let box=$('#server-details')
- if(!box){box=document.createElement('div');box.id='server-details';box.className='server-details';panel.querySelector('.server-core')?.insertAdjacentElement('afterend',box)}
- const fields=[['发行版本',sys.distribution||sys.os||'—'],['内核版本',sys.kernelVersion||'—'],['系统类型',sys.systemType||sys.os||'—'],['主机地址',sys.hostAddress||'—'],['启动时间',formatBootV5(sys.bootTime)]]
- box.innerHTML=fields.map(([k,v],i)=>`<div class="server-detail ${i===4?'wide':''}"><small>${esc(k)}</small><b title="${esc(v)}">${esc(v)}</b></div>`).join('')
-}
-if(typeof loadOverview==='function'){
- const loadOverviewV5Base=loadOverview
- loadOverview=async function(...args){const out=await loadOverviewV5Base(...args);renderServerDetailsV5();return out}
-}
-
-document.addEventListener('DOMContentLoaded',()=>{arrangeOverviewV5();renderServerDetailsV5()})
-
-/* Overview no longer owns Xray update controls. */
-checkUpdate=async function(manual=false){
- renderXrayUpdateState(null)
- try{
-  const d=await api('/api/xray/update');state.update=d
-  renderXrayUpdateState(d)
-  if(manual)toast(d.available?'发现可用更新':'Xray 已是最新')
- }catch(e){
-  renderXrayUpdateState(null,e.message)
-  if(manual)toast(e.message,true)
- }
- await checkXrayRollback()
 }

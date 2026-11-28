@@ -449,7 +449,7 @@ cat > "$TMP/__preview.js" <<'JS'
         // than scrolling past the tall settings form. Application DOM is
         // unchanged; real full-page navigation is exercised by browser tests.
         if(innerWidth<700){
-          const settings=system.querySelector('.two-col > .panel:first-child')
+          const settings=system.querySelector('#settings-form')?.closest('.panel')
           if(!settings)throw new Error('system settings panel missing')
           settings.style.display='none'
         }

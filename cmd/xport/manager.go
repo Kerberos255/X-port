@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Kerberos255/X-port/internal/backup"
+	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/firewall"
 	"github.com/Kerberos255/X-port/internal/buildinfo"
 	"github.com/Kerberos255/X-port/internal/ops"
@@ -660,13 +661,6 @@ func validateSnapshotPanelSettings(settings map[string]string) error {
 	return nil
 }
 func restoreSnapshotCLI(st *store.Store, dir, name string) error {
-	old, err := st.Snapshot()
-	if err != nil {
-		return err
-	}
-	if _, err := backup.Create(dir, old); err != nil {
-		return fmt.Errorf("恢复前备份失败: %w", err)
-	}
 	target, err := backup.Load(dir, name)
 	if err != nil {
 		return err
@@ -674,28 +668,55 @@ func restoreSnapshotCLI(st *store.Store, dir, name string) error {
 	if err := validateSnapshotPanelSettings(target.Settings); err != nil {
 		return err
 	}
-	managerFor := func(settings map[string]string) *xray.Manager {
-		api := 10085
-		if v := settings["xray_api_port"]; v != "" {
-			if n, e := strconv.Atoi(v); e == nil {
-				api = n
+	old, err := st.Snapshot()
+	if err != nil {
+		return err
+	}
+	managerFor := func(settings map[string]string) (*xray.Manager, error) {
+		api := defaults.XrayAPIPort
+		if v := strings.TrimSpace(settings["xray_api_port"]); v != "" {
+			var err error
+			api, err = strconv.Atoi(v)
+			if err != nil || api < 1 || api > 65535 {
+				return nil, errors.New("备份 Xray API 端口无效")
 			}
 		}
-		return &xray.Manager{BinaryPath: managerXrayBinary, ConfigPath: managerXrayConfig, Service: managerXrayUnit, APIPort: api, BaseConfigJSON: settings["xray_global_config"]}
+		base := strings.TrimSpace(settings["xray_global_config"])
+		if _, err := xray.EditableGlobalConfig(base); err != nil {
+			return nil, fmt.Errorf("备份 Xray 全局配置无效: %w", err)
+		}
+		return &xray.Manager{BinaryPath: managerXrayBinary, ConfigPath: managerXrayConfig, Service: managerXrayUnit, APIPort: api, BaseConfigJSON: base}, nil
 	}
-	oldMgr := managerFor(old.Settings)
-	targetMgr := managerFor(target.Settings)
+	oldMgr, err := managerFor(old.Settings)
+	if err != nil {
+		return err
+	}
+	targetMgr, err := managerFor(target.Settings)
+	if err != nil {
+		return err
+	}
+	checkpoint, err := backup.Create(dir, old)
+	if err != nil {
+		return fmt.Errorf("恢复前备份失败: %w", err)
+	}
 	if err := targetMgr.Apply(target.Accounts); err != nil {
-		return fmt.Errorf("备份 Xray 配置验证失败: %w", err)
+		return fmt.Errorf("应用备份 Xray 配置失败: %w", err)
 	}
 	if err := st.ReplaceSnapshot(target); err != nil {
-		_ = oldMgr.Apply(old.Accounts)
+		if rollbackErr := oldMgr.Apply(old.Accounts); rollbackErr != nil {
+			return fmt.Errorf("恢复数据库失败，Xray 回滚未确认；保留 %s: %w",
+				checkpoint.Name, errors.Join(err, rollbackErr))
+		}
 		return fmt.Errorf("恢复数据库失败，Xray 已回滚: %w", err)
 	}
 	if err := serviceAction("restart", managerPanelUnit); err != nil {
-		_ = st.ReplaceSnapshot(old)
-		_ = oldMgr.Apply(old.Accounts)
-		_ = serviceAction("restart", managerPanelUnit)
+		dbErr := st.ReplaceSnapshot(old)
+		xrayErr := oldMgr.Apply(old.Accounts)
+		panelErr := serviceAction("restart", managerPanelUnit)
+		if rollbackErr := errors.Join(dbErr, xrayErr, panelErr); rollbackErr != nil {
+			return fmt.Errorf("恢复后的面板启动失败，回滚未确认；保留 %s: %w",
+				checkpoint.Name, errors.Join(err, rollbackErr))
+		}
 		return fmt.Errorf("恢复后的面板启动失败，已回滚旧快照: %w", err)
 	}
 	fmt.Println("备份已恢复。")

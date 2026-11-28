@@ -161,7 +161,7 @@
     // not mistake a successful HTTP write for a refreshed account list.
     const data=await api('/api/accounts')
     state.accounts=data.accounts||[]
-    renderAccounts()
+    renderAccountsV3()
     // A failed overview/online status read must not invalidate a successful
     // authoritative account-list read during an Xray restart.
     if(typeof loadOverview==='function'){

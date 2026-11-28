@@ -17,6 +17,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/ops"
 	"github.com/Kerberos255/X-port/internal/panelpath"
+	"github.com/Kerberos255/X-port/internal/service"
 	"github.com/Kerberos255/X-port/internal/xray"
 )
 
@@ -175,6 +176,11 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.accounts.RestoreSnapshot(snapshot); err != nil {
+		if errors.Is(err, service.ErrRestoreRollbackUnconfirmed) {
+			s.sessions.Clear()
+			writeJSON(w, 502, map[string]any{"error": err.Error(), "loginRequired": true})
+			return
+		}
 		writeError(w, 502, err.Error())
 		return
 	}
@@ -252,6 +258,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.AdminUsername = strings.TrimSpace(in.AdminUsername)
+	if in.AdminUsername == "" && in.CurrentPassword == "" && in.NewPassword == "" {
+		in.AdminUsername = currentUser
+	}
 	in.PanelListen = strings.TrimSpace(in.PanelListen)
 	in.PanelBasePath = panelpath.Normalize(in.PanelBasePath)
 	in.PanelCertFile = strings.TrimSpace(in.PanelCertFile)
@@ -306,30 +315,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	admin, err := s.store.Admin(currentUser)
+	newHash, adminChanging, status, err := s.settingsCredentialHash(currentUser, in.AdminUsername, in.CurrentPassword, in.NewPassword)
 	if err != nil {
-		writeError(w, 500, "admin lookup failed")
+		writeError(w, status, err.Error())
 		return
-	}
-	newHash := admin.PasswordHash
-	adminChanging := in.AdminUsername != currentUser || strings.TrimSpace(in.NewPassword) != ""
-	if adminChanging {
-		if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(in.CurrentPassword)) != nil {
-			writeError(w, 403, "current password is incorrect")
-			return
-		}
-		if in.NewPassword != "" {
-			if len(in.NewPassword) < 12 {
-				writeError(w, 400, "new password must be at least 12 characters")
-				return
-			}
-			h, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
-			if err != nil {
-				writeError(w, 500, "password hashing failed")
-				return
-			}
-			newHash = string(h)
-		}
 	}
 	oldPanel := settingString(s.store, "panel_listen", "127.0.0.1:8080")
 	oldBase := panelpath.Normalize(settingString(s.store, "panel_base_path", "/"))
@@ -349,7 +338,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	values := map[string]string{"panel_listen": in.PanelListen, "panel_base_path": in.PanelBasePath, "panel_cert_file": in.PanelCertFile, "panel_key_file": in.PanelKeyFile, "panel_domain": in.PanelDomain, "xray_api_port": strconv.Itoa(in.XrayAPIPort), "port_min": strconv.Itoa(in.PortMin), "port_max": strconv.Itoa(in.PortMax), "default_reality_sni": strings.TrimSpace(in.DefaultRealitySNI), "default_reality_dest": strings.TrimSpace(in.DefaultRealityDest)}
-	if err := s.store.ApplySettings(values, currentUser, in.AdminUsername, newHash); err != nil {
+	oldUsername := ""
+	if adminChanging {
+		oldUsername = currentUser
+	}
+	if err := s.store.ApplySettings(values, oldUsername, in.AdminUsername, newHash); err != nil {
 		if apiChanged {
 			if rollbackErr := s.manager.ApplyWithAPIPort(accounts, oldAPI); rollbackErr != nil {
 				writeError(w, 502, fmt.Sprintf("settings save failed: %v; Xray API port rollback also failed: %v", err, rollbackErr))
@@ -360,17 +353,90 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if adminChanging {
-		s.sessions.Clear()
-		token, err := s.sessions.Create(in.AdminUsername)
-		if err != nil {
-			writeError(w, 500, "settings saved but session rotation failed; sign in again")
-			return
-		}
-		s.setSessionCookie(w, r, token)
+	if adminChanging && !s.rotateSettingsSession(w, r, in.AdminUsername) {
+		return
 	}
 	restartRequired := oldPanel != in.PanelListen || oldBase != in.PanelBasePath || oldCert != in.PanelCertFile || oldKey != in.PanelKeyFile
 	writeJSON(w, 200, map[string]any{"ok": true, "restartRequired": restartRequired, "xrayApiApplied": apiChanged, "sessionRotated": adminChanging})
+}
+
+func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
+	if !s.acquireMaintenance(w) {
+		return
+	}
+	defer s.maintenanceMu.Unlock()
+	var in struct {
+		AdminUsername   string `json:"adminUsername"`
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if decodeJSON(w, r, &in) != nil {
+		return
+	}
+	currentUser, ok := s.sessionUsername(r)
+	if !ok {
+		writeError(w, 401, "unauthorized")
+		return
+	}
+	in.AdminUsername = strings.TrimSpace(in.AdminUsername)
+	if in.AdminUsername == "" {
+		writeError(w, 400, "admin username is required")
+		return
+	}
+	if err := validateCredentialInput(in.AdminUsername, in.CurrentPassword, in.NewPassword); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	hash, changed, status, err := s.settingsCredentialHash(currentUser, in.AdminUsername, in.CurrentPassword, in.NewPassword)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if changed {
+		if err := s.store.ApplySettings(nil, currentUser, in.AdminUsername, hash); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if !s.rotateSettingsSession(w, r, in.AdminUsername) {
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "sessionRotated": changed})
+}
+
+func (s *Server) settingsCredentialHash(currentUser, newUser, currentPassword, newPassword string) (string, bool, int, error) {
+	admin, err := s.store.Admin(currentUser)
+	if err != nil {
+		return "", false, 500, errors.New("admin lookup failed")
+	}
+	if currentUser == newUser && newPassword == "" {
+		return admin.PasswordHash, false, 0, nil
+	}
+	if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(currentPassword)) != nil {
+		return "", false, 403, errors.New("current password is incorrect")
+	}
+	if newPassword == "" {
+		return admin.PasswordHash, true, 0, nil
+	}
+	if len(newPassword) < 12 || strings.TrimSpace(newPassword) == "" {
+		return "", false, 400, errors.New("new password must be non-blank and at least 12 bytes")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return "", false, 500, errors.New("password hashing failed")
+	}
+	return string(hash), true, 0, nil
+}
+
+func (s *Server) rotateSettingsSession(w http.ResponseWriter, r *http.Request, username string) bool {
+	s.sessions.Clear()
+	token, err := s.sessions.Create(username)
+	if err != nil {
+		writeError(w, 500, "settings saved but session rotation failed; sign in again")
+		return false
+	}
+	s.setSessionCookie(w, r, token)
+	return true
 }
 
 func (s *Server) sessionUsername(r *http.Request) (string, bool) {
@@ -403,17 +469,35 @@ func settingIntServer(st interface {
 	return n
 }
 
+type settingTextLimit struct {
+	name, value string
+	max         int
+}
+
+func validateCredentialInput(username, currentPassword, newPassword string) error {
+	return validateSettingText([]settingTextLimit{
+		{"admin username", username, 128}, {"current password", currentPassword, 4096},
+		{"new password", newPassword, 72},
+	})
+}
+
 func validateSettingsInput(in settingsInput) error {
-	checks := []struct {
-		name, value string
-		max         int
-	}{
-		{"admin username", in.AdminUsername, 128}, {"panel listen", in.PanelListen, 256},
+	if err := validateCredentialInput(in.AdminUsername, in.CurrentPassword, in.NewPassword); err != nil {
+		return err
+	}
+	checks := []settingTextLimit{
+		{"panel listen", in.PanelListen, 256},
 		{"panel base path", in.PanelBasePath, 256}, {"panel certificate path", in.PanelCertFile, 4096},
 		{"panel private key path", in.PanelKeyFile, 4096}, {"panel domain", in.PanelDomain, 253},
 		{"default REALITY SNI", in.DefaultRealitySNI, 512}, {"default REALITY target", in.DefaultRealityDest, 1024},
-		{"current password", in.CurrentPassword, 4096}, {"new password", in.NewPassword, 4096},
 	}
+	if in.PanelDomain != "" && strings.ContainsAny(in.PanelDomain, "/\\?#@ \t") {
+		return errors.New("invalid panel domain")
+	}
+	return validateSettingText(checks)
+}
+
+func validateSettingText(checks []settingTextLimit) error {
 	for _, c := range checks {
 		if len(c.value) > c.max {
 			return fmt.Errorf("%s is too long", c.name)
@@ -421,9 +505,6 @@ func validateSettingsInput(in settingsInput) error {
 		if strings.ContainsRune(c.value, '\x00') || strings.ContainsAny(c.value, "\r\n") {
 			return fmt.Errorf("%s contains invalid control characters", c.name)
 		}
-	}
-	if in.PanelDomain != "" && strings.ContainsAny(in.PanelDomain, "/\\?#@ \t") {
-		return errors.New("invalid panel domain")
 	}
 	return nil
 }
