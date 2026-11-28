@@ -32,11 +32,11 @@
 |:---:|:---:|
 | <img src="docs/images/accounts.webp" alt="账号管理" width="100%"> | <img src="docs/images/reality.webp" alt="REALITY 高级配置" width="100%"> |
 
-| 防火墙 · 浅色 | Xray 管理 · 浅色 |
+| 防火墙 · 浅色 | 系统设置与备份 · 浅色 |
 |:---:|:---:|
-| <img src="docs/images/firewall.webp" alt="防火墙规则" width="100%"> | <img src="docs/images/xray.webp" alt="Xray 管理" width="100%"> |
+| <img src="docs/images/firewall.webp" alt="防火墙规则" width="100%"> | <img src="docs/images/system.webp" alt="系统设置与备份 · 浅色模式" width="100%"> |
 
-<p align="center"><img src="docs/images/system.webp" alt="系统设置与备份 · 浅色模式" width="100%"></p>
+<p align="center"><img src="docs/images/xray.webp" alt="Xray 管理" width="100%"></p>
 
 支持深色和浅色主题。桌面端使用侧栏导航，手机端使用底部导航。
 

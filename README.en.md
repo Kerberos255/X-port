@@ -32,11 +32,11 @@ The Accounts page switches between monthly and lifetime totals. Limited accounts
 |:---:|:---:|
 | <img src="docs/images/accounts.webp" alt="Account management" width="100%"> | <img src="docs/images/reality.webp" alt="REALITY settings" width="100%"> |
 
-| Firewall · light | Xray management · light |
+| Firewall · light | System settings and backups · light |
 |:---:|:---:|
-| <img src="docs/images/firewall.webp" alt="Firewall rules" width="100%"> | <img src="docs/images/xray.webp" alt="Xray management" width="100%"> |
+| <img src="docs/images/firewall.webp" alt="Firewall rules" width="100%"> | <img src="docs/images/system.webp" alt="System backups · light mode" width="100%"> |
 
-<p align="center"><img src="docs/images/system.webp" alt="System backups · light mode" width="100%"></p>
+<p align="center"><img src="docs/images/xray.webp" alt="Xray management" width="100%"></p>
 
 Light and dark themes are available on desktop and mobile. Navigation uses a desktop sidebar and a mobile bottom bar.
 
