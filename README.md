@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/Kerberos255/X-port/main/install.sh 
 
 安装器校验下载文件的 SHA-256，并引导设置管理员密码。全新安装默认仅监听 `127.0.0.1:8080`；如需远程管理，应先设置安全的 HTTPS 入口。
 
+请在有终端的会话中运行。无终端的自动化安装须通过安全方式为 root 安装进程注入 `XPORT_ADMIN_PASSWORD`（至少 12 个字符）；不要把真实密码写进命令行或脚本。
+
 安装后打开终端管理器：
 
 ```bash

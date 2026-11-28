@@ -79,6 +79,7 @@ jobs:
         run: |
           bash -n install.sh scripts/build-linux.sh scripts/install.sh scripts/migrate-xpanel.sh scripts/verify-web-assets.sh scripts/verify-web-browser.sh scripts/capture-web-preview.sh scripts/verify-firewall-runtime.sh
           shellcheck -S error install.sh scripts/*.sh
+          python3 scripts/verify-install.py
       - name: Go module consistency
         run: |
           go mod tidy

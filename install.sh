@@ -10,6 +10,15 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exit 1
 fi
 
+# stdin may contain this script itself (curl | bash). Preserve the
+# controlling terminal for interactive installers, including older tags.
+if [[ -z "${XPORT_ADMIN_PASSWORD:-}" ]]; then
+  if ! { exec 3</dev/tty; } 2>/dev/null; then
+    echo "No controlling terminal for the admin password. Run in an interactive terminal or supply XPORT_ADMIN_PASSWORD securely to the root process." >&2
+    exit 1
+  fi
+fi
+
 for cmd in curl sha256sum awk mktemp uname bash; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "Required command not found: $cmd" >&2; exit 1; }
 done
@@ -79,6 +88,11 @@ bash -n "$TMP/scripts/install.sh" "$TMP/scripts/migrate-xpanel.sh"
 chmod 0755 "$TMP/$ASSET" "$TMP/scripts/install.sh" "$TMP/scripts/migrate-xpanel.sh"
 
 export XPORT_BINARY="$TMP/$ASSET"
-bash "$TMP/scripts/install.sh"
+if [[ -n "${XPORT_ADMIN_PASSWORD:-}" ]]; then
+  bash "$TMP/scripts/install.sh" </dev/null
+else
+  bash "$TMP/scripts/install.sh" <&3 3<&-
+  exec 3<&-
+fi
 
 echo "X-port ${TAG} installation completed."

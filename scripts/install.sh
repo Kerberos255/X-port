@@ -17,15 +17,31 @@ esac
 [[ -n "${XPORT_BINARY:-}" ]] && LOCAL_BIN="$XPORT_BINARY"
 [[ -f "$LOCAL_BIN" ]] || { echo "X-port binary not found: $LOCAL_BIN" >&2; echo "Run scripts/build-linux.sh first or set XPORT_BINARY." >&2; exit 1; }
 command -v systemctl >/dev/null || { echo "systemd is required" >&2; exit 1; }
-install -d -m 0750 "$DATA_DIR" "$DATA_DIR/xray" "$DATA_DIR/backups" "$PREFIX/bin" "$LIB_DIR"
-install -m 0755 "$LOCAL_BIN" "$XPORT_BIN"
-install -m 0755 "$ROOT/scripts/migrate-xpanel.sh" "$LIB_DIR/migrate-xpanel.sh"
-if [[ -n "${XPORT_ADMIN_PASSWORD:-}" ]]; then ADMIN_PASSWORD="$XPORT_ADMIN_PASSWORD"; else
-  read -r -s -p "Admin password (minimum 12 characters): " ADMIN_PASSWORD; echo
-  read -r -s -p "Repeat admin password: " ADMIN_PASSWORD_CONFIRM; echo
+if [[ -n "${XPORT_ADMIN_PASSWORD:-}" ]]; then
+  ADMIN_PASSWORD="$XPORT_ADMIN_PASSWORD"
+else
+  if ! { exec 3</dev/tty; } 2>/dev/null; then
+    echo "No controlling terminal for the admin password. Run in an interactive terminal or supply XPORT_ADMIN_PASSWORD securely to the root process." >&2
+    exit 1
+  fi
+  if ! IFS= read -r -s -u 3 -p "Admin password (minimum 12 characters): " ADMIN_PASSWORD; then
+    printf '\nAdmin password input ended before completion.\n' >&2
+    exit 1
+  fi
+  printf '\n' >&2
+  if ! IFS= read -r -s -u 3 -p "Repeat admin password: " ADMIN_PASSWORD_CONFIRM; then
+    printf '\nAdmin password input ended before completion.\n' >&2
+    exit 1
+  fi
+  printf '\n' >&2
+  exec 3<&-
   [[ "$ADMIN_PASSWORD" == "$ADMIN_PASSWORD_CONFIRM" ]] || { echo "Passwords do not match." >&2; exit 1; }
 fi
 [[ ${#ADMIN_PASSWORD} -ge 12 ]] || { echo "Password must be at least 12 characters." >&2; exit 1; }
+
+install -d -m 0750 "$DATA_DIR" "$DATA_DIR/xray" "$DATA_DIR/backups" "$PREFIX/bin" "$LIB_DIR"
+install -m 0755 "$LOCAL_BIN" "$XPORT_BIN"
+install -m 0755 "$ROOT/scripts/migrate-xpanel.sh" "$LIB_DIR/migrate-xpanel.sh"
 printf '%s\n' "$ADMIN_PASSWORD" | "$XPORT_BIN" init --data "$DATA_DIR" --admin-user "$ADMIN_USER" --listen "$LISTEN"
 unset ADMIN_PASSWORD ADMIN_PASSWORD_CONFIRM XPORT_ADMIN_PASSWORD
 
