@@ -75,5 +75,5 @@ jobs:
           test ! -e /etc/systemd/system/xport.service
           test ! -e /etc/systemd/system/xport-xray.service
           sudo test -f /etc/x-port/xport.db
-          sudo test -f "/etc/x-port/backups/$BACKUP"
+          sudo test -f "/etc/x-port/backups/manual/$BACKUP"
           echo "PASS: uninstall removed services and preserved database and backup"
