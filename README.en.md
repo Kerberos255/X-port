@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/Kerberos255/X-port/main/install.sh 
 
 The installer verifies SHA-256 checksums and prompts for an administrator password. A fresh panel binds to `127.0.0.1:8080` by default; configure a secure HTTPS entry point for remote administration.
 
+Run this command in a terminal. For unattended installs without a terminal, inject `XPORT_ADMIN_PASSWORD` (at least 12 characters) securely into the root installer process; do not put the actual password in shell commands or scripts.
+
 Open the terminal manager:
 
 ```bash
