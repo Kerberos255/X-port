@@ -498,7 +498,7 @@ function initV3(){
 }
 document.addEventListener('DOMContentLoaded',initV3)
 
-/* X-port v0.1.10: keep transport-specific advanced fields before security-specific fields. */
+/* Display transport fields before security fields in Advanced. */
 function reorderExpertSectionsV10(html){
  const template=document.createElement('template')
  template.innerHTML=html

@@ -106,8 +106,7 @@ func (m *Manager) applyLocked(accounts []model.Account) error {
 		return fmt.Errorf("Xray restart failed (%w); no previous configuration exists to restore", applyErr)
 	}
 
-	// Restore the previous bytes atomically. The old implementation claimed a
-	// successful rollback even if either the file write or restart failed.
+	// Report a successful rollback only after restoring the config and verifying the restart.
 	if err := restoreConfig(m.ConfigPath, previous); err != nil {
 		return fmt.Errorf("Xray restart failed (%v); restoring previous configuration also failed: %w", applyErr, err)
 	}

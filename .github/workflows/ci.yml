@@ -39,8 +39,7 @@ jobs:
           if has_cjk_font; then
             echo "CJK fonts already installed; skipping apt."
           else
-            # Ubuntu runners usually have usable package lists already. An
-            # unconditional apt-get update once hung until the 6h runner limit.
+            # Try the cached package lists first. Bound both installation and refresh time.
             echo "Installing CJK font using cached package lists."
             install_font() {
               timeout --signal=TERM --kill-after=10s 150s \

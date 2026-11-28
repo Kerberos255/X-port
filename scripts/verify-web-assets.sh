@@ -25,8 +25,7 @@ check_unique() {
 check_unique script "${scripts[@]}"
 check_unique stylesheet "${styles[@]}"
 
-# The versioned patch stack is being retired. Keep existing compatibility layers
-# while preventing new v12/v13/... files from becoming another permanent layer.
+# Preserve the existing load order; add new code to feature files rather than versioned layers.
 for rel in "${scripts[@]}" "${styles[@]}"; do
   base="$(basename "$rel")"
   if [[ "$base" =~ ^v([1-9][0-9]+)\.(js|css)$ ]] && (( BASH_REMATCH[1] >= 12 )); then

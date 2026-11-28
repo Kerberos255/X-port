@@ -13,20 +13,18 @@
 <p align="center"><img src="docs/images/overview.webp" alt="X-port 概览 · 深色模式" width="100%"></p>
 
 > **一个账号 = 一个 Xray inbound = 一个独立端口 = 一组凭据。**
-> 面板是单个 Go 二进制文件，内嵌 WebUI，服务器运行时不需要 Node.js。
+> 面板内置 Web 界面，服务器无需安装 Go 或 Node.js。
 
 ## 主要功能
 
 - **概览**：CPU、内存、磁盘、流量、服务健康、IPv4 / IPv6 信息。
 - **账号**：新增、编辑、克隆、启停、删除、流量配额、到期限制、月度重置、分享链接、二维码和批量导出。
 - **协议与传输**：VLESS、VMess、Trojan、Shadowsocks、SOCKS、HTTP；RAW、XHTTP、gRPC、WebSocket、HTTPUpgrade 等适用传输。支持 REALITY + Vision，提供可自定义的 Target / Server Names 模板。
-- **防火墙**：检查 firewalld / UFW、监听端口及账号关联；受保护地管理简单规则。满足安全条件的闲置外部 firewalld 放行规则允许明确授权后编辑或删除；危险修改使用 **120 秒独立恢复机制**。SSH、面板、活跃端口和复杂规则受到保护，底层 nftables 只读。
+- **防火墙**：检查 firewalld / UFW、监听端口及账号关联；受保护地管理简单规则。经确认后，可编辑或删除符合安全条件的闲置外部 firewalld 放行规则；危险修改使用 **120 秒独立恢复机制**。SSH、面板、活跃端口和复杂规则受到保护，底层 nftables 只读。
 - **Xray**：服务状态、日志、核心与 GeoData 更新，变更校验和失败回滚。
 - **系统**：面板设置、压缩备份、导入/下载、事务式恢复，以及校验和与重启看门狗保护的面板升级。
 
 ## 界面预览
-
-所有图片由自动化浏览器使用**模拟数据**拍摄，不含生产服务器数据或真实凭据。
 
 | 账号管理 · 深色 | REALITY 高级配置 · 深色 |
 |:---:|:---:|
@@ -38,11 +36,11 @@
 
 <p align="center"><img src="docs/images/system.webp" alt="系统设置与备份 · 浅色模式" width="100%"></p>
 
-支持深色/浅色主题，桌面侧栏与手机五项底部导航。
+支持深色和浅色主题。桌面端使用侧栏导航，手机端使用底部导航。
 
 ## 安装
 
-支持 **systemd Linux · amd64 / arm64**。从最新稳定 GitHub Release 安装：
+支持使用 systemd 的 Linux（amd64 / arm64）。在交互终端运行以下命令，安装最新稳定版：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kerberos255/X-port/main/install.sh | sudo bash
@@ -50,13 +48,15 @@ curl -fsSL https://raw.githubusercontent.com/Kerberos255/X-port/main/install.sh 
 
 安装器校验下载文件的 SHA-256，并引导设置管理员密码。全新安装默认仅监听 `127.0.0.1:8080`；如需远程管理，应先设置安全的 HTTPS 入口。
 
-请在有终端的会话中运行。无终端的自动化安装须通过安全方式为 root 安装进程注入 `XPORT_ADMIN_PASSWORD`（至少 12 个字符）；不要把真实密码写进命令行或脚本。
+无终端的自动化安装须通过安全方式为 root 安装进程注入 `XPORT_ADMIN_PASSWORD`（至少 12 个字符）；不要把真实密码写进命令行或脚本。
 
-安装后打开终端管理器：
+安装后，运行以下命令打开终端管理器：
 
 ```bash
 sudo xport
 ```
+
+已有部署请在管理菜单里选择「更新 X-port」，无需重跑安装脚本。
 
 参阅 [终端管理器说明](docs/terminal-manager.md) 和 [最新 Release](https://github.com/Kerberos255/X-port/releases/latest)。
 
@@ -69,12 +69,10 @@ sudo xport
 
 ## 开发
 
-需要 Go 1.27+，静态 WebUI 位于 `web/dist`。
+从源码构建需要 Go 1.27.4 或更新版本。静态界面文件位于 `web/dist`。
 
 ```bash
 go test ./...
 go vet ./...
 ./scripts/build-linux.sh
 ```
-
-以公开仓库的 `main` 分支及正式 [Releases](https://github.com/Kerberos255/X-port/releases) 为准。

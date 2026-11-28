@@ -1,4 +1,4 @@
-/* X-port v0.1.8: stable protocol/transport field matrix. */
+/* Field visibility by protocol and transport. */
 function editorNetworkV9(value){
  const v=String(value||'').trim().toLowerCase()
  if(v===''||v==='tcp'||v==='raw')return'tcp'
@@ -131,7 +131,7 @@ refreshProtocolFieldsV3=function(full){
  tune(false)
  if(!full.id&&details)bindDirectProtocolAdvancedV9(p,details,full)
 }
-/* X-port v0.1.9: account editor and overview layout polish. */
+/* Account editor and overview layout. */
 function randomUUIDV10(){
  const c=globalThis.crypto
  if(c?.randomUUID)return c.randomUUID()

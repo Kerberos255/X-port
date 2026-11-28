@@ -1,4 +1,4 @@
-/* X-port v0.1.5: inbound correctness and system/settings UX. */
+/* Inbound settings and system controls. */
 let xportPanelListenHostV6=''
 let xportSettingsAdminV6=''
 let xportPortRangeV6={min:20000,max:60000}

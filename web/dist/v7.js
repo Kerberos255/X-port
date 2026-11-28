@@ -1,7 +1,5 @@
-/* X-port v0.1.7: retained expert-row compatibility only.
-   The former account-form override is superseded by the later v9/v10 editor implementation. */
+/* Compatibility layout for the PROXY protocol row in Advanced. */
 
-/* Folded from the former v8 layer; kept here in the same execution position. */
 const renderExpertV3BaseV8=renderExpertV3
 renderExpertV3=function(d){
  let html=renderExpertV3BaseV8(d)

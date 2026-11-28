@@ -1,4 +1,4 @@
-/* X-port v0.1.11: surface XHTTP runtime defaults without persisting them. */
+/* Show XHTTP runtime defaults without saving them. */
 function applyXHTTPDefaultHintsV11(html){
  const template=document.createElement('template')
  template.innerHTML=html
@@ -25,7 +25,7 @@ function applyXHTTPDefaultHintsV11(html){
 const renderExpertV3BeforeXHTTPHintsV10=renderExpertV3
 renderExpertV3=(...args)=>applyXHTTPDefaultHintsV11(renderExpertV3BeforeXHTTPHintsV10(...args))
 
-/* X-port next: structured fallbacks + editable global Xray sections. */
+/* Structured fallbacks and editable global Xray sections. */
 const fallbackKnownKeysV11=new Set(['name','alpn','path','dest','xver'])
 
 function fallbackRuleHTMLV11(rule={}){

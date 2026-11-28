@@ -1,5 +1,3 @@
-/* X-port v0.1.4 real-UI fixes. Loaded after v4. */
-
 /* Required marks belong to the field label, not a second grid row. */
 if(typeof reqLabelV3==='function'){
  reqLabelV3=function(text){return `<span class="field-label">${text}<span class="required-mark">*</span></span>`}

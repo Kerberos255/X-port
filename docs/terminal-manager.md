@@ -8,7 +8,7 @@ sudo xport
 
 with no arguments to open the interactive management menu.
 
-The menu intentionally keeps server operations in the terminal while the WebUI stays focused on accounts and Xray configuration.
+Use the terminal menu to manage services, change administrator credentials, and run maintenance commands.
 
 ## Menu
 
@@ -37,7 +37,7 @@ The menu intentionally keeps server operations in the terminal while the WebUI s
   0. 退出
 ```
 
-The original low-level commands (`serve`, `init`, `migrate`, `render`, `xray-check`, `xray-update`, `version`) remain available for scripts and automation.
+The low-level commands (`serve`, `init`, `migrate`, `render`, `xray-check`, `xray-update`, `version`) remain available for scripts and automation.
 
 Useful direct management commands include:
 
@@ -84,15 +84,15 @@ The terminal restore path creates a pre-restore backup, validates the target pan
 
 `scripts/install.sh` installs the guarded migration helper under `/usr/local/lib/xport/`.
 
-The menu's x-ui / 3x-ui migration item runs that guarded script. It retains the existing dry-run, backup, watchdog suppression and rollback behavior rather than bypassing it with a simpler migration path.
+The x-ui / 3x-ui migration option supports a dry run, creates a backup before applying changes, and can roll back a failed migration.
 
 ## First installation
 
-The interactive manager can only exist after the X-port binary has been installed. A fresh source checkout therefore still uses the bootstrap once:
+The [release installer](../README.en.md#install) is the easiest way to install X-port and does not require Go. To install from a local source checkout instead:
 
 ```bash
 ./scripts/build-linux.sh
 sudo ./scripts/install.sh
 ```
 
-After that, routine administration should normally use `sudo xport`.
+After installation, use `sudo xport` for routine administration.

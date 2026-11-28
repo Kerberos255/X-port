@@ -1,8 +1,6 @@
 let xportOnlineRawConnectionsV4={}
 
-// v0.1.1 displayed raw ESTABLISHED TCP sockets as "online", which made a
-// single XHTTP client look like many devices. Prefer unique remote IPs as a
-// practical client estimate, while retaining the raw socket count in tooltip.
+// Estimate connected clients by unique remote IP; the tooltip shows the raw socket count.
 if(typeof loadOnlineConnectionsV3==='function'){
  loadOnlineConnectionsV3=async function(render=true){
   if(state.page!=='accounts')return
@@ -43,7 +41,7 @@ function polishAccountCopyV4(){
  }
 }
 
-/* v0.1.3 overview composition. Xray updates belong on the Xray page; the
+/* Overview composition. Xray updates belong on the Xray page; the
    overview keeps health where the update card used to be and swaps services
    with real-time traffic. */
 function arrangeOverviewV5(){
