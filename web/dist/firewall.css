@@ -51,12 +51,12 @@
 #page-firewall .fw-xray-line b{font-size:12px}
 #page-firewall .fw-form{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin-top:16px}
 #page-firewall .fw-form label{display:grid;gap:6px;font-size:11px;color:var(--muted)}
-#page-firewall .fw-form input,#page-firewall .fw-form select{border:1px solid var(--line);background:rgba(7,12,21,.7);border-radius:7px;padding:10px;font-size:12px;color:inherit;width:100%;min-width:0}
+#page-firewall .fw-form input,#page-firewall .fw-form select{border:1px solid var(--line);background:rgba(7,12,21,.7);border-radius:8px;padding:10px;font-size:var(--field-font);color:inherit;width:100%;min-width:0}
 #page-firewall .fw-form .wide{grid-column:1/-1}
 #page-firewall .fw-form-buttons{display:flex;gap:9px;justify-content:flex-end;margin-top:18px}
 #fw-add-dialog{width:min(490px,calc(100% - 24px));max-height:85vh;overflow:auto;color:#eaf1fb;border:1px solid var(--line);background:#10192a;padding:22px;border-radius:13px}
 #fw-add-dialog::backdrop{background:rgba(0,0,0,.68);backdrop-filter:blur(6px)}
-#fw-add-dialog h2{font-size:18px;margin:0 0 5px}
+#fw-add-dialog h2{font-size:var(--dialog-title-font);margin:0 0 5px}
 html[data-theme="light"] #page-firewall .fw-tab.active,html[data-theme="light"] #page-firewall .fw-filter button.active{color:#263c55}
 html[data-theme="light"] #page-firewall .fw-search,html[data-theme="light"] #page-firewall .fw-inline input,html[data-theme="light"] #page-firewall .fw-form input,html[data-theme="light"] #page-firewall .fw-form select,html[data-theme="light"] #page-firewall .fw-raw{background:#f8fafc;color:#364c66}
 html[data-theme="light"] #fw-add-dialog{color:#263c55;background:#fff}
@@ -144,7 +144,7 @@ html[data-theme="light"] #page-firewall .fw-diagnostic-icon{background:#fce9c6}
 #fw-detail-dialog form{padding:24px}
 #fw-detail-dialog .fw-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
 #fw-detail-dialog .fw-detail-kicker{display:block;color:#91a9c2;font-size:12px;letter-spacing:.04em;margin-bottom:5px}
-#fw-detail-dialog h2{font-size:23px;line-height:1.2;margin:0;font-variant-numeric:tabular-nums}
+#fw-detail-dialog h2{font-size:var(--dialog-title-font);line-height:1.2;margin:0;font-variant-numeric:tabular-nums}
 #fw-detail-dialog .fw-detail-badge{border-radius:999px;padding:6px 10px;white-space:nowrap;
  font-size:12px;font-weight:700;color:#88d9b4;background:rgba(91,207,160,.12)}
 #fw-detail-dialog .fw-detail-badge.warn{color:#ebbf77;background:rgba(233,191,112,.12)}
@@ -162,7 +162,7 @@ html[data-theme="light"] #page-firewall .fw-diagnostic-icon{background:#fce9c6}
  overflow-wrap:anywhere;color:#e8f0fc}
 #fw-detail-dialog .fw-detail-actions{display:flex;justify-content:flex-end;gap:9px;
  margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
-#fw-detail-dialog .fw-detail-actions .btn{font-size:13px;min-width:80px}
+#fw-detail-dialog .fw-detail-actions .btn{min-width:80px}
 html[data-theme="light"] #fw-detail-dialog{color:#263b53;background:#fff;border-color:#d8e1ed}
 html[data-theme="light"] #fw-detail-dialog .fw-detail-kicker,
 html[data-theme="light"] #fw-detail-dialog h3,
@@ -254,15 +254,15 @@ html[data-theme="light"] #fw-detail-dialog .fw-detail-actions .btn.danger{
 #page-firewall .fw-switch:disabled{cursor:not-allowed;opacity:.48}
 #page-firewall .fw-switch-caption{color:#9babc1;font-size:10px}
 #page-firewall .fw-actions{display:flex;align-items:center;gap:4px;white-space:nowrap;flex-wrap:wrap}
-#page-firewall .fw-actions button{min-width:0!important;padding:6px 8px!important;font-size:12px!important;color:#9fd7e8}
+#page-firewall .fw-actions .btn{min-width:0;min-height:var(--compact-button-size);padding:6px 8px;font-size:var(--compact-button-font)}
 #page-firewall .fw-actions button:hover{background:rgba(112,211,232,.1)}
 #page-firewall .fw-preview-banner{padding:10px 14px;background:rgba(77,179,216,.08);border:1px solid rgba(77,179,216,.22);border-radius:9px;font-size:12px;color:#afd6ea;margin:0 0 14px;line-height:1.55}
 #fw-policy-dialog{width:min(540px,calc(100% - 24px));max-height:86vh;overflow:auto;border:1px solid rgba(133,165,204,.3);border-radius:15px;padding:24px;background:#121c2c;color:#e7f0fb;box-shadow:0 30px 90px rgba(0,0,0,.48)}
 #fw-policy-dialog::backdrop{background:rgba(3,8,16,.65);backdrop-filter:blur(5px)}
-#fw-policy-dialog .fw-modal-head h2,#fw-add-dialog .fw-modal-head h2{margin:5px 0 7px;font-size:22px}
+#fw-policy-dialog .fw-modal-head h2,#fw-add-dialog .fw-modal-head h2{margin:5px 0 7px;font-size:var(--dialog-title-font)}
 #fw-policy-dialog .fw-modal-head p,#fw-add-dialog .fw-modal-head p{color:#a6bcd5;font-size:13px;line-height:1.65;margin:0}
 #fw-policy-dialog .fw-form label{display:grid;gap:7px;color:#9fb4cc;font-size:12px}
-#fw-policy-dialog .fw-form input,#fw-policy-dialog .fw-form select{border:1px solid var(--line);background:#1a293d;border-radius:8px;padding:11px;color:#edf3fb;font-size:13px;min-width:0;width:100%}
+#fw-policy-dialog .fw-form input,#fw-policy-dialog .fw-form select{border:1px solid var(--line);background:#1a293d;border-radius:8px;padding:11px;color:#edf3fb;font-size:var(--field-font);min-width:0;width:100%}
 #fw-policy-dialog .fw-form{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:19px}
 #fw-policy-dialog .fw-policy-alert,#fw-add-dialog .fw-form-hint{font-size:12px;color:#e0bf82;background:rgba(225,173,72,.08);border:1px solid rgba(225,173,72,.18);padding:10px 12px;border-radius:8px;line-height:1.6;margin-top:17px}
 #fw-policy-dialog .fw-form-buttons{display:flex;gap:9px;justify-content:flex-end;margin-top:20px}
@@ -277,7 +277,6 @@ html[data-theme="light"] #page-firewall .fw-usage.idle{color:#536b84}
 html[data-theme="light"] #page-firewall .fw-usage.unknown{color:#86580e}
 html[data-theme="light"] #page-firewall .fw-policy.allow{color:#11714b;background:#e6f7ed}
 html[data-theme="light"] #page-firewall .fw-policy.deny{color:#a12f36;background:#ffedf0}
-html[data-theme="light"] #page-firewall .fw-actions button{color:#2775a3}
 html[data-theme="light"] #page-firewall .fw-preview-banner{background:#ebf7fc;border-color:#cce7f2;color:#345b72}
 html[data-theme="light"] #fw-policy-dialog{background:#fff;color:#263b53;border-color:#d8e1ed}
 html[data-theme="light"] #fw-policy-dialog .fw-modal-head p,

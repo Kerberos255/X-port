@@ -437,7 +437,15 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockBackups=globalThis.__mockBackups.filter(x=>x.name!==name)
       return json({ok:true})
     }
-    if (path === '/api/logs') return json({logs:'browser-log-ok'})
+    if (path === '/api/logs'){
+      const service=u.searchParams.get('service')
+      if(u.searchParams.get('lines')!=='300')return json({error:'unexpected log line count'},400)
+      const journalUnit=service==='xray'?'managed-xray-fixture.service':'xport.service'
+      if(service==='xport'&&globalThis.__mockSlowPanelLogs)
+        return new Promise(resolve=>{globalThis.__resolvePanelLogs=()=>resolve(json({logs:'stale panel log',journalUnit},200))})
+      if(globalThis.__mockJournalError)return json({error:'journal unavailable',journalUnit},502)
+      return json({logs:'browser-log-ok '+service,journalUnit})
+    }
     if (path === '/api/xray/config' && method === 'PUT') {
       globalThis.__mockGlobalConfig=JSON.parse(init.body||'{}').config
       return json({config:globalThis.__mockGlobalConfig})
@@ -624,6 +632,13 @@ cat > "$TMP/__driver.js" <<'JS'
           throw new Error('summary values no longer share size and vertical alignment')
       }
       checkSummaryAlignment()
+      const accountList=document.querySelector('#accounts-list')
+      const groupedAccountRow=accountList.querySelector('.account-row')
+      const scrollOwner=document.querySelector('#app>main')
+      if(getComputedStyle(accountList).rowGap!=='0px'||getComputedStyle(groupedAccountRow).boxShadow!=='none')
+        throw new Error('accounts should use one shared card without per-row shadows or gaps')
+      if(getComputedStyle(scrollOwner).overflowY!=='visible'||document.scrollingElement!==document.documentElement)
+        throw new Error('the document must own the only page scrollbar')
       const checkTrafficSummary=(period,up,down,total)=>{
         if(document.querySelector('#sum-traffic-direction-label').textContent!==period+'上传 / 下载'||
            document.querySelector('#sum-traffic-label').textContent!==period+'流量'||
@@ -636,19 +651,20 @@ cat > "$TMP/__driver.js" <<'JS'
       const allPeriod=document.querySelector('#traffic-period [data-period="all"]')
       allPeriod.click()
       checkTrafficSummary('累计','↑ 300 B','↓ 590 B','890 B')
-      if(allPeriod.getAttribute('aria-pressed')!=='true'||!document.querySelector('#sum-traffic-coverage').hidden)
+      const trafficNote=document.querySelector('#traffic-note')
+      if(allPeriod.getAttribute('aria-pressed')!=='true'||!trafficNote.hidden)
         throw new Error('cumulative selection or complete coverage is wrong')
       checkSummaryAlignment()
       Object.assign(mock,{allTimeBytes:990})
       await loadAccounts()
       checkTrafficSummary('累计','↑ 300 B','↓ 590 B','990 B')
-      const coverage=document.querySelector('#sum-traffic-coverage')
-      if(coverage.hidden||!coverage.textContent.includes('100 B'))
-        throw new Error('legacy combined traffic gap is not disclosed')
+      if(document.querySelector('#sum-traffic-coverage')||trafficNote.hidden||
+         !trafficNote.dataset.tip.includes('100 B')||trafficNote.tabIndex!==0)
+        throw new Error('legacy combined traffic gap must be a tooltip only')
       Object.assign(mock,{allTimeBytes:890})
       document.querySelector('#traffic-period [data-period="month"]').click()
       checkTrafficSummary('本月','↑ 123 B','↓ 234 B','357 B')
-      if(!coverage.hidden) throw new Error('lifetime gap leaked into monthly summary')
+      if(!trafficNote.hidden) throw new Error('lifetime gap leaked into monthly summary')
       document.querySelector('.traffic-account').click()
       await waitForTextContains('#account-traffic-detail','未记录')
       if(!document.querySelector('#account-traffic-detail').textContent.includes('自开始记录日起'))
@@ -1569,9 +1585,47 @@ cat > "$TMP/__driver.js" <<'JS'
       // Each action below must read back its persisted state.
       globalThis.__fwConfirmResult=true
       document.querySelector('#nav [data-page="xray"]').click()
+      const runtimeFont=getComputedStyle(document.querySelector('#xray-page-version')).fontFamily
+      if(runtimeFont!==getComputedStyle(document.querySelector('#xray-page-status')).fontFamily||
+         document.querySelector('.geodata-panel .xray-update-note'))
+        throw new Error('Xray version font or GeoData recurring copy diverged')
+      const logOutput=document.querySelector('#log-output')
+      const xrayLog=document.querySelector('[data-log-service="xray"]')
+      const panelLog=document.querySelector('[data-log-service="xport"]')
+      const downloadedService=()=>new URL(document.querySelector('#download-logs').href).searchParams.get('service')
+      const shownSource=()=>document.querySelector('#log-source').textContent
       await loadLogs()
-      if(!document.querySelector('#log-output').textContent.includes('browser-log-ok'))
-        throw new Error('Xray log refresh did not update the visible log')
+      if(!logOutput.textContent.includes('browser-log-ok xray')||downloadedService()!=='xray'||xrayLog.getAttribute('aria-pressed')!=='true'||
+         shownSource()!=='journalctl -u managed-xray-fixture.service')
+        throw new Error('Xray must be selected and match the shown logs and download')
+      const logMeta=document.querySelector('.log-meta')
+      if(logMeta.nextElementSibling!==logOutput||logMeta.querySelector('details')||
+         logMeta.textContent!=='journalctl -u managed-xray-fixture.service /var/log/journal/ · /run/log/journal/')
+        throw new Error('show only the current command and storage paths directly above the log')
+      panelLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      if(panelLog.getAttribute('aria-pressed')!=='true'||xrayLog.getAttribute('aria-pressed')!=='false'||downloadedService()!=='xport'||
+         shownSource()!=='journalctl -u xport.service')
+        throw new Error('switching to X-port must update the log source and download')
+      document.querySelector('#load-logs').click()
+      await waitForTextContains('#log-output','browser-log-ok xport')
+      xrayLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xray')
+      globalThis.__mockSlowPanelLogs=true
+      panelLog.click()
+      xrayLog.click()
+      await waitForTextContains('#log-output','browser-log-ok xray')
+      globalThis.__resolvePanelLogs()
+      await sleep(15)
+      globalThis.__mockSlowPanelLogs=false
+      if(logOutput.textContent!=='browser-log-ok xray'||downloadedService()!=='xray'||shownSource()!=='journalctl -u managed-xray-fixture.service')
+        throw new Error('a late response must not overwrite the selected log source')
+      globalThis.__mockJournalError=true
+      await loadLogs('xport')
+      if(logOutput.textContent!=='journal unavailable'||shownSource()!=='journalctl -u xport.service')
+        throw new Error('the real log source should remain visible even when journal read fails')
+      globalThis.__mockJournalError=false
+      await loadLogs('xray')
       const restarts=globalThis.__mockXrayRestartCalls
       await restartXray()
       if(globalThis.__mockXrayRestartCalls!==restarts+1)
@@ -1652,6 +1706,35 @@ cat > "$TMP/__driver.js" <<'JS'
       const primaryIds=['add-account','fw-add','xray-page-do-update','update-geodata','create-backup','save-xray-global']
       for(const [theme,color] of [['light','rgb(15, 118, 110)'],['dark','rgb(22, 119, 111)']]){
         applyTheme(theme)
+        const normalActions=['#refresh-overview','#fw-refresh','#export-accounts','#add-account','#fw-add',
+          '#xray-page-check','#check-geodata','#restart-xray','#restart-xport','#create-backup',
+          '#settings-form button[type=submit]','#credentials-form button[type=submit]','#fw-confirm-add']
+        for(const selector of normalActions){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontSize!=='12px'||parseFloat(cfg.minHeight)<38||cfg.borderRadius!=='8px')
+            throw new Error('inconsistent standard button: '+selector)
+        }
+        for(const selector of ['#load-logs','#download-logs','#fw-rows .fw-actions .btn']){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontSize!=='11px'||cfg.minHeight!=='34px')
+            throw new Error('inconsistent compact button: '+selector)
+        }
+        const family=getComputedStyle(document.body).fontFamily
+        for(const selector of ['#settings-form input','#credentials-form input','#fw-add-dialog input:not([type=hidden])','#fw-add-dialog select']){
+          const cfg=getComputedStyle(document.querySelector(selector))
+          if(cfg.fontFamily!==family||cfg.fontSize!=='13px')
+            throw new Error('inconsistent standard field: '+selector)
+        }
+        const health=document.querySelector('.health-panel'),healthXray=document.querySelector('#health-xray')
+        const normal=getComputedStyle(health.querySelector('.ok-text')).color
+        const oldHealthClass=healthXray.className
+        healthXray.className='bad-text'
+        const abnormal=getComputedStyle(healthXray).color
+        healthXray.className=oldHealthClass
+        if(theme==='light'&&(normal!=='rgb(15, 118, 110)'||abnormal!=='rgb(180, 35, 24)'))
+          throw new Error('light health status must use readable normal and abnormal colors')
+        if(theme==='dark'&&(normal==='rgb(15, 118, 110)'||abnormal==='rgb(180, 35, 24)'))
+          throw new Error('light health overrides must not alter dark health status')
         for(const id of primaryIds){
           const button=document.getElementById(id),disabled=button.disabled
           button.disabled=false
@@ -1663,9 +1746,9 @@ cat > "$TMP/__driver.js" <<'JS'
       applyTheme(buttonTheme)
       if(innerWidth>=701){
         const main=document.querySelector('#app>main'), sidebar=document.querySelector('#app>.sidebar')
-        if(getComputedStyle(main).overflowY!=='auto'||Math.abs(main.getBoundingClientRect().bottom-sidebar.getBoundingClientRect().bottom)>1||
-           document.documentElement.scrollHeight>innerHeight+1||main.scrollTop!==0)
-          throw new Error('desktop panel must scroll independently and reset on navigation')
+        if(getComputedStyle(main).overflowY!=='visible'||getComputedStyle(sidebar).position!=='sticky'||
+           main.scrollTop!==0||window.scrollY!==0)
+          throw new Error('desktop must keep a sticky sidebar and reset native scroll on navigation')
       }
       if(innerWidth>=1281){
         const rect=sel=>document.querySelector('#page-overview '+sel).getBoundingClientRect()
@@ -1706,6 +1789,12 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockBackupCalls!==backupBefore+1||
          !document.querySelector('#backup-list .backup-row'))
         throw new Error('backup creation did not persist and render its identity')
+      if(innerWidth>950){
+        const left=settingsForm.closest('.system-config').getBoundingClientRect()
+        const right=credentialForm.closest('.system-credentials').getBoundingClientRect()
+        if(Math.abs(left.bottom-right.bottom)>1)
+          throw new Error('system columns must end at the same edge even with one backup')
+      }
       // Real rendered backup rows previously kept dark-theme filename colors
       // after switching to light mode. Check readable metadata and contrast.
       const savedBackupTheme=document.documentElement.dataset.theme

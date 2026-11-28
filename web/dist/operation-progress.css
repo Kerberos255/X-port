@@ -51,7 +51,7 @@ html[data-theme="light"] #operation-progress-stage{color:#267c89;border-top-colo
  color:#b8cbe1;margin:0;overflow-wrap:anywhere}
 .operation-confirm-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;
  gap:9px;margin-top:23px;padding-top:17px;border-top:1px solid rgba(137,174,212,.17)}
-.operation-confirm-actions .btn{min-width:92px;font-size:13px;min-height:39px}
+.operation-confirm-actions .btn{min-width:92px}
 .operation-confirm-actions .btn.danger{background:rgba(211,81,98,.18);
  border-color:rgba(235,127,141,.45);color:#ffb4ba;font-weight:700}
 html[data-theme="light"] #operation-confirm{color:#25415c;background:linear-gradient(145deg,#fff,#f4f9ff);
