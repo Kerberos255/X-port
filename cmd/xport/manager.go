@@ -23,6 +23,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/firewall"
 	"github.com/Kerberos255/X-port/internal/buildinfo"
 	"github.com/Kerberos255/X-port/internal/ops"
+	"github.com/Kerberos255/X-port/internal/panelpath"
 	"github.com/Kerberos255/X-port/internal/selfupdate"
 	"github.com/Kerberos255/X-port/internal/store"
 	"github.com/Kerberos255/X-port/internal/systemdunit"
@@ -559,20 +560,26 @@ func updateXportCLI() error {
 	u := &selfupdate.Updater{CurrentVersion: buildinfo.Current, BinaryPath: managerBinary, Repo: "Kerberos255/X-port", Token: privateReleaseToken()}
 	ctx, c := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer c()
-	info, previous, err := u.Stage(ctx)
-	if err != nil {
-		return err
-	}
-	if previous == "" {
-		fmt.Printf("X-port 已是最新版本：%s\n", info.Current)
+	state := unitState(managerPanelUnit)
+	if state == "active" {
+		info, prepared, err := u.Prepare(ctx)
+		if err != nil { return err }
+		if prepared == nil { fmt.Printf("X-port 已是最新版本：%s\n", info.Current); return nil }
+		armed := false
+		defer func() { if !armed { prepared.Discard() } }()
+		if err := ops.SchedulePanelActivation(managerPanelUnit, prepared.Binary, prepared.Candidate, time.Second, "", ""); err != nil { return err }
+		if err := prepared.Arm(); err != nil { return err }
+		armed = true
+		fmt.Printf("已安排 X-port %s 更新与服务验证重启。\n", info.Current)
 		return nil
 	}
-	if unitState(managerPanelUnit) == "active" {
-		if err := ops.ScheduleVerifiedBinaryRestart(managerPanelUnit, strings.TrimSuffix(previous, ".previous"), previous, time.Second); err != nil {
-			_ = u.Restore(previous)
-			return err
-		}
-		fmt.Printf("X-port 已更新到 %s，已安排服务验证重启。\n", info.Current)
+	if state != "inactive" && state != "failed" {
+		return fmt.Errorf("无法确认面板服务已停止（%s），未更换程序", state)
+	}
+	info, previous, err := u.Stage(ctx)
+	if err != nil { return err }
+	if previous == "" {
+		fmt.Printf("X-port 已是最新版本：%s\n", info.Current)
 		return nil
 	}
 	_ = os.Remove(previous)
@@ -638,25 +645,17 @@ func backupMenu() error {
 	}
 }
 func validateSnapshotPanelSettings(settings map[string]string) error {
-	listen := settings["panel_listen"]
+	listen := strings.TrimSpace(settings["panel_listen"])
 	if listen != "" {
-		if _, _, err := net.SplitHostPort(listen); err != nil {
+		if _, _, err := panelpath.ParseListen(listen); err != nil {
 			return fmt.Errorf("备份 panel listen 无效: %w", err)
 		}
 	}
-	base := normalizeBasePath(settings["panel_base_path"])
-	if !validManagerBasePath(base) {
+	if !validManagerBasePath(normalizeBasePath(settings["panel_base_path"])) {
 		return errors.New("备份 Base Path 无效")
 	}
-	cert := strings.TrimSpace(settings["panel_cert_file"])
-	key := strings.TrimSpace(settings["panel_key_file"])
-	if (cert == "") != (key == "") {
-		return errors.New("备份 TLS cert/key 不完整")
-	}
-	if cert != "" {
-		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
-			return fmt.Errorf("备份 TLS cert/key 无法加载: %w", err)
-		}
+	if err := panelpath.ValidateTLS(strings.TrimSpace(settings["panel_cert_file"]), strings.TrimSpace(settings["panel_key_file"])); err != nil {
+		return fmt.Errorf("备份 TLS 无效: %w", err)
 	}
 	return nil
 }
@@ -668,6 +667,9 @@ func restoreSnapshotCLI(st *store.Store, dir, name string) error {
 	if err := validateSnapshotPanelSettings(target.Settings); err != nil {
 		return err
 	}
+	pending, err := st.HasPendingFirewallChanges()
+	if err != nil { return err }
+	if pending { return errors.New("请先确认或撤销待确认的防火墙操作，再恢复备份") }
 	old, err := st.Snapshot()
 	if err != nil {
 		return err

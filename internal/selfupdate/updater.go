@@ -61,41 +61,59 @@ func (u *Updater) Check(ctx context.Context) (Info, Asset, error) {
 	return Info{Current: current, Latest: latest, Available: current != latest, Asset: asset.Name, AuthMode: mode}, asset, nil
 }
 
-// Stage verifies and atomically replaces the current executable, keeping the
-// previous binary at the returned backup path. The caller must schedule an
-// out-of-process verified service restart, then remove or restore that backup.
-func (u *Updater) Stage(ctx context.Context) (Info, string, error) {
+// PreparedUpdate is private staging beside the executable, on the same filesystem.
+type PreparedUpdate struct {
+	Binary string
+	Candidate string
+}
+
+func (p *PreparedUpdate) Discard() { _ = os.RemoveAll(filepath.Dir(p.Candidate)) }
+
+// Arm is the handoff commit point. Only the independent supervisor consumes
+// .ready, so an interrupted request before this rename cannot activate anything.
+func (p *PreparedUpdate) Arm() error { return os.Rename(p.Candidate, p.Candidate+".ready") }
+
+func (u *Updater) Prepare(ctx context.Context) (Info, *PreparedUpdate, error) {
 	info, asset, err := u.Check(ctx)
-	if err != nil { return Info{}, "", err }
-	if !info.Available { return info, "", nil }
-	if asset.Size <= 0 || asset.Size > 64<<20 { return Info{}, "", fmt.Errorf("unexpected X-port asset size %d", asset.Size) }
-	if strings.TrimSpace(u.BinaryPath) == "" { return Info{}, "", errors.New("X-port binary path is not configured") }
+	if err != nil { return Info{}, nil, err }
+	if !info.Available { return info, nil, nil }
+	if asset.Size <= 0 || asset.Size > 64<<20 { return Info{}, nil, fmt.Errorf("unexpected X-port asset size %d", asset.Size) }
+	if strings.TrimSpace(u.BinaryPath) == "" { return Info{}, nil, errors.New("X-port binary path is not configured") }
 
 	tmpDir, err := os.MkdirTemp("", "xport-self-update-*")
-	if err != nil { return Info{}, "", err }
+	if err != nil { return Info{}, nil, err }
 	defer os.RemoveAll(tmpDir)
 	candidate := filepath.Join(tmpDir, "xport")
-	if err := u.download(ctx, asset, candidate); err != nil { return Info{}, "", err }
-	if err := os.Chmod(candidate, 0755); err != nil { return Info{}, "", err }
+	if err := u.download(ctx, asset, candidate); err != nil { return Info{}, nil, err }
+	if err := os.Chmod(candidate, 0755); err != nil { return Info{}, nil, err }
 	candidateVersion, err := executableVersion(candidate)
-	if err != nil { return Info{}, "", fmt.Errorf("candidate X-port binary check failed: %w", err) }
-	if normalize(candidateVersion) != info.Latest { return Info{}, "", fmt.Errorf("candidate version %q does not match release %q", candidateVersion, info.Latest) }
+	if err != nil { return Info{}, nil, fmt.Errorf("candidate X-port binary check failed: %w", err) }
+	if normalize(candidateVersion) != info.Latest { return Info{}, nil, fmt.Errorf("candidate version %q does not match release %q", candidateVersion, info.Latest) }
 
 	binary := u.BinaryPath
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil { binary = resolved }
-	if err := os.MkdirAll(filepath.Dir(binary), 0755); err != nil { return Info{}, "", err }
-	backup := binary + ".previous"
-	if _, err := os.Stat(binary); err != nil { return Info{}, "", fmt.Errorf("current X-port binary: %w", err) }
-	_ = os.Remove(backup)
-	if err := os.Rename(binary, backup); err != nil { return Info{}, "", err }
-	if err := copyBinary(candidate, binary); err != nil {
-		if restoreErr := os.Rename(backup, binary); restoreErr != nil {
-			return Info{}, backup, fmt.Errorf("install candidate: %w; binary rollback could not be confirmed: %w", err, restoreErr)
-		}
-		return Info{}, "", fmt.Errorf("install candidate; previous binary restored: %w", err)
+	if err := os.MkdirAll(filepath.Dir(binary), 0755); err != nil { return Info{}, nil, err }
+	if err := ctx.Err(); err != nil { return Info{}, nil, err }
+	dir, err := os.MkdirTemp(filepath.Dir(binary), ".xport-stage-")
+	if err != nil { return Info{}, nil, err }
+	p := &PreparedUpdate{Binary: binary, Candidate: filepath.Join(dir, "candidate")}
+	if err := writeCandidate(candidate, p.Candidate); err != nil { p.Discard(); return Info{}, nil, err }
+	if err := os.Link(binary, filepath.Join(dir, "expected")); err != nil {
+		p.Discard()
+		return Info{}, nil, fmt.Errorf("preserve current X-port: %w", err)
 	}
 	info.Current = candidateVersion
 	info.Available = false
+	return info, p, nil
+}
+
+// Stage installs directly when no running service needs a handoff.
+func (u *Updater) Stage(ctx context.Context) (Info, string, error) {
+	info, p, err := u.Prepare(ctx)
+	if err != nil || p == nil { return info, "", err }
+	defer p.Discard()
+	backup := p.Binary+".previous"
+	if err := installCandidate(p.Candidate, p.Binary, backup); err != nil { return Info{}, "", err }
 	return info, backup, nil
 }
 
@@ -165,4 +183,64 @@ func (u *Updater) client() *http.Client { if u.Client != nil { return u.Client }
 func assetName()(string,error){switch runtime.GOARCH{case "amd64":return "xport-linux-amd64",nil;case "arm64":return "xport-linux-arm64",nil;default:return "",fmt.Errorf("unsupported architecture %s",runtime.GOARCH)}}
 func executableVersion(path string)(string,error){ctx,c:=context.WithTimeout(context.Background(),5*time.Second);defer c();out,err:=exec.CommandContext(ctx,path,"version").CombinedOutput();if ctx.Err()!=nil{return "",ctx.Err()};if err!=nil{return "",fmt.Errorf("%w: %s",err,strings.TrimSpace(string(out)))};v:=strings.TrimSpace(strings.SplitN(string(out),"\n",2)[0]);if v==""{return "",errors.New("empty version output")};return v,nil}
 func normalize(v string)string{return strings.TrimPrefix(strings.TrimSpace(v),"v")}
-func copyBinary(src,dst string)error{in,err:=os.Open(src);if err!=nil{return err};defer in.Close();tmp:=dst+".new";out,err:=os.OpenFile(tmp,os.O_CREATE|os.O_WRONLY|os.O_TRUNC,0755);if err!=nil{return err};_,err=io.Copy(out,in);closeErr:=out.Close();if err!=nil{_ = os.Remove(tmp);return err};if closeErr!=nil{_ = os.Remove(tmp);return closeErr};return os.Rename(tmp,dst)}
+// installCandidate holds the old inode under .previous before publishing the
+// final executable. The service path always points to a complete binary.
+func installCandidate(src, binary, backup string) error {
+	parent := filepath.Dir(binary)
+	tmp, err := os.MkdirTemp(parent, ".xport-stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	candidate := filepath.Join(tmp, "candidate")
+	if err := writeCandidate(src, candidate); err != nil {
+		return err
+	}
+	preserved := filepath.Join(tmp, "previous")
+	if err := os.Link(binary, preserved); err != nil {
+		return fmt.Errorf("preserve current X-port: %w", err)
+	}
+	if err := os.Rename(preserved, backup); err != nil {
+		return fmt.Errorf("publish X-port rollback binary: %w", err)
+	}
+	if err := syncParent(parent); err != nil {
+		return fmt.Errorf("sync X-port rollback binary: %w", err)
+	}
+	if err := os.Rename(candidate, binary); err != nil {
+		return fmt.Errorf("publish candidate X-port: %w", err)
+	}
+	if err := syncParent(parent); err != nil {
+		rollbackErr := os.Rename(backup, binary)
+		if rollbackErr == nil {
+			rollbackErr = syncParent(parent)
+		}
+		return errors.Join(fmt.Errorf("sync X-port activation: %w", err), rollbackErr)
+	}
+	return nil
+}
+
+func writeCandidate(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0755)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	return errors.Join(err, out.Close())
+}
+
+func syncParent(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}

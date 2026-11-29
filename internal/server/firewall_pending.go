@@ -13,6 +13,7 @@ import (
 
  "github.com/Kerberos255/X-port/internal/firewall"
  "github.com/Kerberos255/X-port/internal/ops"
+ "github.com/Kerberos255/X-port/internal/store"
 )
 
 type firewallPending struct {
@@ -24,7 +25,7 @@ type firewallPending struct {
  Rule firewall.Rule `json:"rule,omitempty"`
  Destination firewall.Rule `json:"destination,omitempty"`
 }
-func firewallPendingKey(id string)string{return "firewall_pending:"+id}
+func firewallPendingKey(id string)string{return store.FirewallPendingPrefix+id}
 func newFirewallToken()(string,error){
  b:=make([]byte,16)
  if _,err:=rand.Read(b);err!=nil{return "",err}
@@ -57,7 +58,7 @@ func (s *Server) firewallPendingExternalEdit(source,destination firewall.Rule,un
 func pendingFromSettings(settings map[string]string)[]firewallPending{
  var results []firewallPending
  for key,value:=range settings{
-  if !strings.HasPrefix(key,"firewall_pending:")||value==""{continue}
+  if !strings.HasPrefix(key,store.FirewallPendingPrefix)||value==""{continue}
   var p firewallPending
   if json.Unmarshal([]byte(value),&p)!=nil||p.ID==""||p.Unit==""{continue}
   results=append(results,p)

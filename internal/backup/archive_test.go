@@ -80,3 +80,21 @@ func TestLegacyBackupWithMissingRuntimeSettingsIsRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestFirewallConfirmationIsNotPortable(t *testing.T) {
+	const key = "firewall_pending:fixture"
+	const note = "firewall_note:fixture"
+	s := store.Snapshot{Version: 1, Settings: map[string]string{key: "not portable", note: "save me"}}
+	encoded, err := encodeSnapshot(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if encoded.Settings[key] != "" || encoded.Settings[note] != "save me" || s.Settings[key] == "" {
+		t.Fatalf("wrong export settings %#v", encoded.Settings)
+	}
+	encoded.Settings[key] = "from older backup"
+	decoded, err := (archiveFile{Format: archiveFormat, Snapshot: encoded}).decodeSnapshot()
+	if err != nil || decoded.Settings[key] != "" || decoded.Settings[note] != "save me" {
+		t.Fatalf("wrong import settings %#v / %v", decoded.Settings, err)
+	}
+}

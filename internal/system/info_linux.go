@@ -5,6 +5,7 @@ package system
 import (
 	"bufio"
 	"context"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -12,12 +13,34 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 type cpuTimes struct{ total, idle uint64 }
+
+var sampledCPU atomic.Uint64
+
+// SampleCPU updates the rolling one-second reading without blocking HTTP requests.
+func SampleCPU(ctx context.Context) {
+	previous := readCPU()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			current := readCPU()
+			if previous.total != 0 && current.total != 0 {
+				sampledCPU.Store(math.Float64bits(cpuPercent(previous, current)))
+			}
+			previous = current
+		}
+	}
+}
 
 var xrayVersionCache struct {
 	sync.Mutex
@@ -27,9 +50,6 @@ var xrayVersionCache struct {
 
 func Snapshot() Info {
 	host, _ := os.Hostname()
-	a := readCPU()
-	time.Sleep(120 * time.Millisecond)
-	b := readCPU()
 	load1, load5, load15 := readLoadAverages()
 	address, ipv6 := readHostAddresses()
 	mu, mt := readMemory()
@@ -41,28 +61,28 @@ func Snapshot() Info {
 		bootTime = time.Now().Add(-time.Duration(uptime) * time.Second).UnixMilli()
 	}
 	return Info{
-		Hostname:       host,
-		OS:             "Linux",
-		Distribution:   readDistribution(),
-		KernelVersion:  readKernelVersion(),
-		SystemType:     runtime.GOOS + " / " + runtime.GOARCH,
-		HostAddress:    address,
-		HostIPv6:       ipv6,
-		BootTime:       bootTime,
-		UptimeSeconds:  uptime,
-		CPUPercent:     cpuPercent(a, b),
-		CPUCores:       runtime.NumCPU(),
-		Load1:          load1,
-		Load5:          load5,
-		Load15:         load15,
-		MemoryUsed:     mu,
-		MemoryTotal:    mt,
-		DiskUsed:       du,
-		DiskTotal:      dt,
-		NetworkRX:      rx,
-		NetworkTX:      tx,
-		XrayActive:     serviceActive("xport-xray.service"),
-		XrayVersion:    xrayVersion(),
+		Hostname:      host,
+		OS:            "Linux",
+		Distribution:  readDistribution(),
+		KernelVersion: readKernelVersion(),
+		SystemType:    runtime.GOOS + " / " + runtime.GOARCH,
+		HostAddress:   address,
+		HostIPv6:      ipv6,
+		BootTime:      bootTime,
+		UptimeSeconds: uptime,
+		CPUPercent:    math.Float64frombits(sampledCPU.Load()),
+		CPUCores:      runtime.NumCPU(),
+		Load1:         load1,
+		Load5:         load5,
+		Load15:        load15,
+		MemoryUsed:    mu,
+		MemoryTotal:   mt,
+		DiskUsed:      du,
+		DiskTotal:     dt,
+		NetworkRX:     rx,
+		NetworkTX:     tx,
+		XrayActive:    serviceActive("xport-xray.service"),
+		XrayVersion:   xrayVersion(),
 	}
 }
 
@@ -157,28 +177,36 @@ func readHostAddresses() (primary, ipv6 string) {
 }
 
 func readCPU() cpuTimes {
-	b, err := os.ReadFile("/proc/stat")
+	file, err := os.Open("/proc/stat")
 	if err != nil {
 		return cpuTimes{}
 	}
-	f := strings.Fields(strings.SplitN(string(b), "\n", 2)[0])
-	if len(f) < 5 {
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	if !scanner.Scan() {
 		return cpuTimes{}
 	}
-	v := make([]uint64, 0, len(f)-1)
-	for _, x := range f[1:] {
-		n, _ := strconv.ParseUint(x, 10, 64)
-		v = append(v, n)
+	return parseCPU(scanner.Text())
+}
+
+func parseCPU(line string) cpuTimes {
+	fields := strings.Fields(line)
+	if len(fields) < 5 || fields[0] != "cpu" {
+		return cpuTimes{}
 	}
-	var total uint64
-	for _, n := range v {
-		total += n
+	var times cpuTimes
+	// guest/guest_nice are already counted in user/nice.
+	for i, field := range fields[1:min(len(fields), 9)] {
+		value, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			return cpuTimes{}
+		}
+		times.total += value
+		if i == 3 || i == 4 {
+			times.idle += value
+		}
 	}
-	idle := v[3]
-	if len(v) > 4 {
-		idle += v[4]
-	}
-	return cpuTimes{total: total, idle: idle}
+	return times
 }
 
 func cpuPercent(a, b cpuTimes) float64 {

@@ -29,6 +29,7 @@ type Input struct {
 	ClientSecurity string `json:"clientSecurity"`
 	Method         string `json:"method"`
 	Flow           string `json:"flow"`
+	FlowSpecified  bool   `json:"-"` // Distinguishes an explicit empty Flow from the create default.
 	Network        string `json:"network"`
 	Security       string `json:"security"`
 	ServerName     string `json:"serverName"`
@@ -343,7 +344,7 @@ func applyDefaults(in *Input) {
 		if in.Security == "" {
 			in.Security = "reality"
 		}
-		if in.Flow == "" && (in.Network == "tcp" || in.Network == "raw") && (in.Security == "tls" || in.Security == "reality") {
+		if !in.FlowSpecified && in.Flow == "" && (in.Network == "tcp" || in.Network == "raw") && (in.Security == "tls" || in.Security == "reality") {
 			in.Flow = "xtls-rprx-vision"
 		}
 	case "vmess":

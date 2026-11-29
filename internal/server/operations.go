@@ -2,7 +2,7 @@ package server
 
 import (
 	"log"
-	"crypto/tls"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Kerberos255/X-port/internal/backup"
+	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/ops"
 	"github.com/Kerberos255/X-port/internal/panelpath"
 	"github.com/Kerberos255/X-port/internal/service"
@@ -27,6 +28,8 @@ type RuntimeOptions struct {
 	DataDir      string
 	XrayService  string
 	PanelService string
+	PanelListen   string
+	PanelListenOverride string
 	Manager      *xray.Manager
 }
 
@@ -34,6 +37,8 @@ func (s *Server) WithRuntime(opts RuntimeOptions) *Server {
 	s.dataDir = opts.DataDir
 	s.xrayService = opts.XrayService
 	s.panelService = opts.PanelService
+	s.panelListen = opts.PanelListen
+	s.panelListenOverride = opts.PanelListenOverride
 	s.manager = opts.Manager
 	return s
 }
@@ -165,6 +170,18 @@ func (s *Server) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+info.Name+`"`)
 	http.ServeContent(w, r, info.Name, time.UnixMilli(info.CreatedAt), f)
 }
+func (s *Server) probePanelListen(ctx context.Context, addr string) (net.Listener, error) {
+	running := s.panelListen
+	if running == "" { running = settingString(s.store, "panel_listen", defaults.PanelListen) }
+	if canonical, _, _ := panelpath.ParseListen(running); canonical == addr { return nil, nil }
+	var config net.ListenConfig
+	config.SetMultipathTCP(false)
+	listener, err := config.Listen(ctx, "tcp", addr)
+	if err != nil { return nil, fmt.Errorf("panel cannot listen on the requested address: %w", err) }
+	// Hold through commit, not through a later restart.
+	return listener, nil
+}
+
 func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	if !s.acquireMaintenance(w) { return }
 	defer s.maintenanceMu.Unlock()
@@ -180,6 +197,39 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	s.firewallMu.Lock()
+	defer s.firewallMu.Unlock()
+	pending, err := s.hasPendingFirewallChanges()
+	if err != nil { writeError(w, 500, "cannot verify pending firewall changes"); return }
+	if pending { writeError(w, 409, "confirm or restore pending firewall changes before restoring a backup"); return }
+
+	addr := strings.TrimSpace(snapshot.Settings["panel_listen"])
+	if addr == "" { addr = defaults.PanelListen }
+	addr, _, err = panelpath.ParseListen(addr)
+	if err != nil { writeError(w, 400, err.Error()); return }
+	if s.panelListenOverride != "" { addr = s.panelListenOverride }
+	addr, port, err := panelpath.ParseListen(addr)
+	if err != nil { writeError(w, 400, err.Error()); return }
+	if err := panelpath.ValidateTLS(strings.TrimSpace(snapshot.Settings["panel_cert_file"]), strings.TrimSpace(snapshot.Settings["panel_key_file"])); err != nil {
+		writeError(w, 400, err.Error()); return
+	}
+	apiPort := defaults.XrayAPIPort
+	if value := strings.TrimSpace(snapshot.Settings["xray_api_port"]); value != "" {
+		apiPort, err = strconv.Atoi(value)
+		if err != nil || apiPort < 1 || apiPort > 65535 { writeError(w, 400, "invalid Xray API port"); return }
+	}
+	if port == apiPort { writeError(w, 409, "panel listen port conflicts with the Xray API port"); return }
+	for _, account := range snapshot.Accounts {
+		if account.Port == port {
+			writeError(w, 409, fmt.Sprintf("panel listen port conflicts with account %q", account.Name)); return
+		}
+	}
+	probe, err := s.probePanelListen(r.Context(), addr)
+	if err != nil { writeError(w, 409, err.Error()); return }
+	if probe != nil { defer probe.Close() }
+
+	s.credentialsMu.Lock()
+	defer s.credentialsMu.Unlock()
 	var checkpointErr error
 	if err := s.accounts.RestoreSnapshotWithCheckpoint(snapshot, func(current store.Snapshot) error {
 		_, checkpointErr = backup.Create(dir, current)
@@ -289,27 +339,17 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "admin username is required")
 		return
 	}
-	if _, _, err := net.SplitHostPort(in.PanelListen); err != nil {
-		writeError(w, 400, "panel listen must be host:port")
-		return
-	}
+	var panelPort int
+	var err error
+	in.PanelListen, panelPort, err = panelpath.ParseListen(in.PanelListen)
+	if err != nil { writeError(w, 400, err.Error()); return }
 	if !panelpath.Valid(in.PanelBasePath) {
 		writeError(w, 400, "invalid panel base path")
 		return
 	}
-	if (in.PanelCertFile == "") != (in.PanelKeyFile == "") {
-		writeError(w, 400, "panel certificate and private key must be configured together")
+	if err := panelpath.ValidateTLS(in.PanelCertFile, in.PanelKeyFile); err != nil {
+		writeError(w, 400, err.Error())
 		return
-	}
-	if in.PanelCertFile != "" {
-		if !filepath.IsAbs(in.PanelCertFile) || !filepath.IsAbs(in.PanelKeyFile) {
-			writeError(w, 400, "panel certificate paths must be absolute")
-			return
-		}
-		if _, err := tls.LoadX509KeyPair(in.PanelCertFile, in.PanelKeyFile); err != nil {
-			writeError(w, 400, "panel TLS certificate/key cannot be loaded: "+err.Error())
-			return
-		}
 	}
 	if in.XrayAPIPort < 1 || in.XrayAPIPort > 65535 {
 		writeError(w, 400, "invalid Xray API port")
@@ -319,12 +359,29 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account port range")
 		return
 	}
+	oldPanel := settingString(s.store, "panel_listen", "127.0.0.1:8080")
+	effectivePanel := s.panelListen
+	if effectivePanel == "" {
+		effectivePanel = oldPanel
+	}
+	oldAPI := settingIntServer(s.store, "xray_api_port", 10085)
+	if (in.PanelListen != effectivePanel || in.XrayAPIPort != oldAPI) && panelPort == in.XrayAPIPort {
+		writeError(w, 409, "panel listen port conflicts with the Xray API port")
+		return
+	}
+	probe, err := s.probePanelListen(r.Context(), in.PanelListen)
+	if err != nil { writeError(w, 409, err.Error()); return }
+	if probe != nil { defer probe.Close() }
 	accounts, err := s.store.Accounts()
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
 	for _, a := range accounts {
+		if in.PanelListen != effectivePanel && a.Port == panelPort {
+			writeError(w, 409, fmt.Sprintf("panel listen port conflicts with account %q", a.Name))
+			return
+		}
 		if a.Port == in.XrayAPIPort {
 			writeError(w, 400, fmt.Sprintf("Xray API port conflicts with account %q", a.Name))
 			return
@@ -335,11 +392,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
-	oldPanel := settingString(s.store, "panel_listen", "127.0.0.1:8080")
 	oldBase := panelpath.Normalize(settingString(s.store, "panel_base_path", "/"))
 	oldCert := settingString(s.store, "panel_cert_file", "")
 	oldKey := settingString(s.store, "panel_key_file", "")
-	oldAPI := settingIntServer(s.store, "xray_api_port", 10085)
 	apiChanged := oldAPI != in.XrayAPIPort
 	if apiChanged {
 		if s.manager == nil {
@@ -355,6 +410,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	values := map[string]string{"panel_listen": in.PanelListen, "panel_base_path": in.PanelBasePath, "panel_cert_file": in.PanelCertFile, "panel_key_file": in.PanelKeyFile, "panel_domain": in.PanelDomain, "xray_api_port": strconv.Itoa(in.XrayAPIPort), "port_min": strconv.Itoa(in.PortMin), "port_max": strconv.Itoa(in.PortMax), "default_reality_sni": strings.TrimSpace(in.DefaultRealitySNI), "default_reality_dest": strings.TrimSpace(in.DefaultRealityDest)}
 	oldUsername := ""
 	if adminChanging {
+		s.credentialsMu.Lock()
+		defer s.credentialsMu.Unlock()
 		oldUsername = currentUser
 	}
 	if err := s.store.ApplySettings(values, oldUsername, in.AdminUsername, newHash); err != nil {
@@ -372,7 +429,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if adminChanging && !s.rotateSettingsSession(w, r, in.AdminUsername) {
 		return
 	}
-	restartRequired := oldPanel != in.PanelListen || oldBase != in.PanelBasePath || oldCert != in.PanelCertFile || oldKey != in.PanelKeyFile
+	restartRequired := effectivePanel != in.PanelListen || oldBase != in.PanelBasePath || oldCert != in.PanelCertFile || oldKey != in.PanelKeyFile
 	writeJSON(w, 200, map[string]any{"ok": true, "restartRequired": restartRequired, "xrayApiApplied": apiChanged, "sessionRotated": adminChanging})
 }
 
@@ -409,6 +466,8 @@ func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
+		s.credentialsMu.Lock()
+		defer s.credentialsMu.Unlock()
 		if err := s.store.ApplySettings(nil, currentUser, in.AdminUsername, hash); err != nil {
 			writeError(w, 400, err.Error())
 			return

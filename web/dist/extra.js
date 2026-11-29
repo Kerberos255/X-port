@@ -343,7 +343,7 @@ function bindAdvancedControls(){
  $('#restart-xport')?.addEventListener('click',restartXport)
  $('#import-backup')?.addEventListener('click',()=>$('#backup-file')?.click())
  $('#backup-file')?.addEventListener('change',e=>importBackupFile(e.target.files?.[0]))
- const xrayNav=$('#nav button[data-page="xray"]');xrayNav?.addEventListener('click',()=>{renderXrayUpdateState(state.update);if(!xportGeodata)void checkGeodata(false);if(!xrayRollback)void checkXrayRollback()})
+ const xrayNav=$('#nav button[data-page="xray"]');xrayNav?.addEventListener('click',()=>{if(!state.update)void checkUpdate();else{renderXrayUpdateState(state.update);if(!xrayRollback)void checkXrayRollback()}if(!xportGeodata)void checkGeodata(false)})
  const systemNav=$('#nav button[data-page="system"]');systemNav?.addEventListener('click',()=>{ensureSelfUpdateCard();if(!xportSelfUpdate)void checkXportUpdate(false)})
  bindMetricRings();ensureSelfUpdateCard()
 }

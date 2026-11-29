@@ -134,25 +134,42 @@ function sameJSONV3(a,b){
 }
 
 
-function expertConfigMatchesV3(input,actual){
+function expertConfigMatchesV3(input,actual,{creating=false}={}){
  if(!actual)return false
- const equalJSON=(a,b)=>{
-  try{return sameJSONV3(JSON.parse(a||'null'),JSON.parse(b||'null'))}
-  catch{return String(a||'')===String(b||'')}
+ const trimmed=v=>typeof v==='string'?v.trim():v
+ const list=v=>Array.isArray(v)?v.map(trimmed).filter(Boolean):[]
+ const equalJSON=(a,b,empty)=>{
+  const parse=v=>{
+   const value=JSON.parse(v?.trim()||'null')
+   if(empty==='array'&&Array.isArray(value)&&!value.length)return null
+   if(empty==='object'&&value&&!Array.isArray(value)&&typeof value==='object'&&!Object.keys(value).length)return null
+   return value
+  }
+  try{return sameJSONV3(parse(a),parse(b))}
+  catch{return false}
  }
- const basic=['acceptProxyProtocol','realityTarget','realityServerNames','realityShortIds',
-  'realityXver','realityMinClientVer','realityMaxClientVer','realityMaxTimeDiff',
-  'realityShow','tlsAlpn','tlsMinVersion','tlsMaxVersion','tlsCipherSuites',
-  'tlsRejectUnknownSni','xhttpMode','xhttpXPaddingBytes','xhttpNoSseHeader',
-  'xhttpScMaxBufferedPosts','xhttpScMaxEachPostBytes','xhttpScStreamUpServerSecs',
-  'xhttpUplinkHttpMethod']
- const supported=k=> !((k.startsWith('reality')&&!actual.supportsReality)||
-  (k.startsWith('tls')&&!actual.supportsTls)||
-  (k.startsWith('xhttp')&&!actual.supportsXhttp))
- return basic.every(k=>!supported(k)||sameJSONV3(input[k],actual[k]))&&
-  (!actual.supportsFallbacks||equalJSON(input.fallbacksJson,actual.fallbacksJson))&&
-  (!actual.supportsHttpHeader||equalJSON(input.httpHeaderJson,actual.httpHeaderJson))&&
-  (!actual.supportsTls||equalJSON(input.tlsCertificatesJson,actual.tlsCertificatesJson))
+ // A blank REALITY field means preserve the stored value (or generate it on
+ // creation), not clear it. Still verify every explicit value on read-back.
+ const retained=(key,normalize=trimmed)=>{
+  const expected=normalize(input[key]), current=normalize(actual[key])
+  const hasValue=v=>Array.isArray(v)?v.length>0:Boolean(v)
+  return hasValue(expected)?sameJSONV3(expected,current):!creating||hasValue(current)
+ }
+ const equalFields=keys=>keys.every(k=>sameJSONV3(trimmed(input[k]),trimmed(actual[k])))
+ if(input.security==='reality'&&!actual.supportsReality||input.security==='tls'&&!actual.supportsTls||
+    input.method==='xhttp'&&!actual.supportsXhttp)return false
+ if(!equalFields(['acceptProxyProtocol']))return false
+ if(actual.supportsReality&&(!retained('realityTarget')||!retained('realityPrivateKey')||
+    !retained('realityServerNames',list)||!retained('realityShortIds',list)||
+    !equalFields(['realityXver','realityMinClientVer','realityMaxClientVer','realityMaxTimeDiff','realityShow','realityMldsa65Seed'])))return false
+ if(actual.supportsTls&&(!sameJSONV3(list(input.tlsAlpn),list(actual.tlsAlpn))||
+    !equalFields(['tlsMinVersion','tlsMaxVersion','tlsCipherSuites','tlsRejectUnknownSni'])||
+    !equalJSON(input.tlsCertificatesJson,actual.tlsCertificatesJson,'array')))return false
+ if(actual.supportsXhttp&&(!equalFields(['xhttpMode','xhttpXPaddingBytes','xhttpNoSseHeader',
+    'xhttpScMaxBufferedPosts','xhttpScMaxEachPostBytes','xhttpScStreamUpServerSecs'])||
+    String(input.xhttpUplinkHttpMethod||'').trim().toUpperCase()!==String(actual.xhttpUplinkHttpMethod||'').trim().toUpperCase()))return false
+ return (!actual.supportsFallbacks||equalJSON(input.fallbacksJson,actual.fallbacksJson,'array'))&&
+  (!actual.supportsHttpHeader||equalJSON(input.httpHeaderJson,actual.httpHeaderJson,'object'))
 }
 
 function matchingCreatedAccountV3(accounts,before,body){
@@ -167,13 +184,17 @@ async function readCreatedAccountV3(before,body){
  const data=await api('/api/accounts')
  return matchingCreatedAccountV3(data.accounts,before,body)
 }
-async function createAccountWithRecoveryV3(body,before,submit){
+async function createAccountWithRecoveryV3(body,before,submit,confirm){
+ const readCreated=async()=>{
+  const account=await readCreatedAccountV3(before,body)
+  return account&&(!confirm||await confirm(account))?account:null
+ }
  let result,confirmedCreated=null
  try{
   result=await mutationWithRecoveryV3(
    ()=>accountWriteAfterMaintenanceV3(()=>submit?submit():api('/api/accounts',{method:'POST',body:JSON.stringify(body)})),
    async()=>{
-    confirmedCreated=await readCreatedAccountV3(before,body)
+    confirmedCreated=await readCreated()
     return Boolean(confirmedCreated)
    })
  }catch(err){
@@ -183,7 +204,7 @@ async function createAccountWithRecoveryV3(body,before,submit){
   if(Number(err?.status)!==400||
      !/port\s+\d+\s+is\s+already\s+used|port\s+\d+\s+is\s+already\s+in\s+use|端口.*(已使用|已占用)/i.test(String(err.message||'')))throw err
   let created=null,readFailed=false
-  try{created=await readCreatedAccountV3(before,body)}catch{readFailed=true}
+  try{created=await readCreated()}catch{readFailed=true}
   if(!created){
    // When read-back is unavailable, a 400 alone does not establish whether
    // a preceding write was applied. Never enable a blind repeat.
@@ -310,28 +331,54 @@ function commaListV3(a){return Array.isArray(a)?a.join(', '):''}
 function expertSectionV3(title,body){return `<div class="expert-section"><div class="expert-section-title">${title}</div>${body}</div>`}
 function expertMarkup(d){
  let html=''
- let common=`<span class="expert-check full proxy-protocol-row"><span class="proxy-protocol-copy"><b>接收 PROXY Protocol</b></span><input id="expert-proxy" type="checkbox" ${d.acceptProxyProtocol?'checked':''} aria-label="接收 PROXY Protocol"></span>`
+ let common=`<div class="full proxy-protocol-row">${editorPolicyV5(null,'接收 PROXY Protocol',d.acceptProxyProtocol,{id:'expert-proxy'})}</div>`
  if(d.supportsFallbacks)common+=`<label class="full">Fallbacks JSON<textarea id="expert-fallbacks" spellcheck="false">${esc(d.fallbacksJson||'[]')}</textarea></label>`
  if(d.supportsHttpHeader)common+=`<label class="full">HTTP 伪装 Header JSON<textarea id="expert-http-header" spellcheck="false" placeholder='{"type":"http","request":{},"response":{}}'>${esc(d.httpHeaderJson||'')}</textarea></label>`
- html+=expertSectionV3('通用',common)
+ if(d.supportsXhttp){
+  html+=expertSectionV3('XHTTP',`<label>Mode<select id="expert-xhttp-mode">${['','auto','packet-up','stream-up','stream-one'].map(x=>option(x,x||'默认 / auto',d.xhttpMode||'')).join('')}</select></label><label>xPaddingBytes<input id="expert-xhttp-padding" value="${esc(d.xhttpXPaddingBytes||'')}"></label><label>scMaxEachPostBytes<input id="expert-xhttp-postbytes" value="${esc(d.xhttpScMaxEachPostBytes||'')}"></label><label>scMaxBufferedPosts<input id="expert-xhttp-buffered" type="number" min="0" value="${Number(d.xhttpScMaxBufferedPosts||0)}"></label><label>scStreamUpServerSecs<input id="expert-xhttp-streamsecs" value="${esc(d.xhttpScStreamUpServerSecs||'')}"></label><label>uplinkHTTPMethod<input id="expert-xhttp-method" value="${esc(d.xhttpUplinkHttpMethod||'')}"></label><span class="expert-check full"><input id="expert-xhttp-nosse" type="checkbox" ${d.xhttpNoSseHeader?'checked':''} aria-label="noSSEHeader">noSSEHeader</span>`)
+ }
  if(d.supportsReality){
   html+=expertSectionV3('REALITY',`<label>Target<input id="expert-reality-target" value="${esc(d.realityTarget||'')}"></label><label>Server Names<input id="expert-reality-names" value="${esc(commaListV3(d.realityServerNames))}" placeholder="example.com"></label><label class="full">Private Key<input id="expert-reality-private" value="${esc(d.realityPrivateKey||'')}" placeholder="留空自动生成"></label><label class="full">Public Key（只读）<input id="expert-reality-public" value="${esc(d.realityPublicKey||'')}" placeholder="创建后自动派生（只读）" readonly></label><label>Short IDs<input id="expert-reality-shortids" value="${esc(commaListV3(d.realityShortIds))}" placeholder="留空自动生成"></label><label>xver<input id="expert-reality-xver" type="number" min="0" max="2" value="${Number(d.realityXver||0)}"></label><label>Min Client Ver<input id="expert-reality-minver" value="${esc(d.realityMinClientVer||'')}"></label><label>Max Client Ver<input id="expert-reality-maxver" value="${esc(d.realityMaxClientVer||'')}"></label><label>Max Time Diff / ms<input id="expert-reality-timediff" type="number" min="0" value="${Number(d.realityMaxTimeDiff||0)}"></label><label>ML-DSA-65 Seed<input id="expert-reality-mldsa" value="${esc(d.realityMldsa65Seed||'')}"></label><span class="expert-check full"><input id="expert-reality-show" type="checkbox" ${d.realityShow?'checked':''} aria-label="Show debug">Show debug</span>`)
  }
  if(d.supportsTls){
   html+=expertSectionV3('TLS',`<label>ALPN<input id="expert-tls-alpn" value="${esc(commaListV3(d.tlsAlpn))}" placeholder="h2, http/1.1"></label><label>Min Version<input id="expert-tls-min" value="${esc(d.tlsMinVersion||'')}"></label><label>Max Version<input id="expert-tls-max" value="${esc(d.tlsMaxVersion||'')}"></label><label>Cipher Suites<input id="expert-tls-ciphers" value="${esc(d.tlsCipherSuites||'')}"></label><span class="expert-check full"><input id="expert-tls-reject" type="checkbox" ${d.tlsRejectUnknownSni?'checked':''} aria-label="Reject Unknown SNI">Reject Unknown SNI</span><label class="full">Certificates JSON<textarea id="expert-tls-certs" spellcheck="false">${esc(d.tlsCertificatesJson||'[]')}</textarea></label>`)
  }
- if(d.supportsXhttp){
-  html+=expertSectionV3('XHTTP',`<label>Mode<select id="expert-xhttp-mode">${['','auto','packet-up','stream-up','stream-one'].map(x=>option(x,x||'默认 / auto',d.xhttpMode||'')).join('')}</select></label><label>xPaddingBytes<input id="expert-xhttp-padding" value="${esc(d.xhttpXPaddingBytes||'')}"></label><label>scMaxEachPostBytes<input id="expert-xhttp-postbytes" value="${esc(d.xhttpScMaxEachPostBytes||'')}"></label><label>scMaxBufferedPosts<input id="expert-xhttp-buffered" type="number" min="0" value="${Number(d.xhttpScMaxBufferedPosts||0)}"></label><label>scStreamUpServerSecs<input id="expert-xhttp-streamsecs" value="${esc(d.xhttpScStreamUpServerSecs||'')}"></label><label>uplinkHTTPMethod<input id="expert-xhttp-method" value="${esc(d.xhttpUplinkHttpMethod||'')}"></label><span class="expert-check full"><input id="expert-xhttp-nosse" type="checkbox" ${d.xhttpNoSseHeader?'checked':''} aria-label="noSSEHeader">noSSEHeader</span>`)
- }
- return `<div class="expert-body">${html}</div>`
+ return `<div class="expert-body">${html}${expertSectionV3('通用',common)}</div>`
 }
 function splitListV3(v){return String(v||'').split(',').map(s=>s.trim()).filter(Boolean)}
 function expertBodyFromFormV3(d){
  return {protocol:d.protocol,method:d.method,security:d.security,fallbacksJson:$('#expert-fallbacks')?.value||'',acceptProxyProtocol:$('#expert-proxy')?.checked||false,httpHeaderJson:$('#expert-http-header')?.value||'',realityTarget:$('#expert-reality-target')?.value||'',realityServerNames:splitListV3($('#expert-reality-names')?.value),realityPrivateKey:$('#expert-reality-private')?.value||'',realityPublicKey:d.realityPublicKey||'',realityShortIds:splitListV3($('#expert-reality-shortids')?.value),realityXver:Number($('#expert-reality-xver')?.value||0),realityMinClientVer:$('#expert-reality-minver')?.value||'',realityMaxClientVer:$('#expert-reality-maxver')?.value||'',realityMaxTimeDiff:Number($('#expert-reality-timediff')?.value||0),realityShow:$('#expert-reality-show')?.checked||false,realityMldsa65Seed:$('#expert-reality-mldsa')?.value||'',tlsAlpn:splitListV3($('#expert-tls-alpn')?.value),tlsMinVersion:$('#expert-tls-min')?.value||'',tlsMaxVersion:$('#expert-tls-max')?.value||'',tlsCipherSuites:$('#expert-tls-ciphers')?.value||'',tlsRejectUnknownSni:$('#expert-tls-reject')?.checked||false,tlsCertificatesJson:$('#expert-tls-certs')?.value||'',xhttpMode:$('#expert-xhttp-mode')?.value||'',xhttpXPaddingBytes:$('#expert-xhttp-padding')?.value||'',xhttpNoSseHeader:$('#expert-xhttp-nosse')?.checked||false,xhttpScMaxBufferedPosts:Number($('#expert-xhttp-buffered')?.value||0),xhttpScMaxEachPostBytes:$('#expert-xhttp-postbytes')?.value||'',xhttpScStreamUpServerSecs:$('#expert-xhttp-streamsecs')?.value||'',xhttpUplinkHttpMethod:$('#expert-xhttp-method')?.value||''}
 }
+function mountExpertEditorV3(details,d,{submitDefaults=false}={}){
+ const c=details.querySelector('#expert-content'),draft=details._expertDraft||{}
+ // Build the structured Fallback rows from the draft, not just its hidden textarea.
+ c.innerHTML=renderExpertV3(d.supportsFallbacks&&typeof draft['expert-fallbacks']==='string'
+  ? {...d,fallbacksJson:draft['expert-fallbacks']}:d)
+ details.dataset.loaded='1'
+ details._expertData=submitDefaults?d:null
+ for(const [id,saved] of Object.entries(draft)){
+  const node=c.querySelector('#'+CSS.escape(id))
+  if(!node||node.readOnly)continue
+  if(node.type==='checkbox')node.checked=Boolean(saved)
+  else node.value=String(saved)
+  details._expertData=d
+ }
+ // Restored values do not emit input events; refresh the preset from them.
+ syncRealityPresetSelectionV1()
+ const markDraft=e=>{
+  const el=e.target
+  if(!el?.id||el.id==='expert-reality-template'||el.readOnly||!el.matches('input,select,textarea'))return
+  if(!details._expertDraft)details._expertDraft={}
+  details._expertDraft[el.id]=el.type==='checkbox'?el.checked:el.value
+  details._expertData=d
+ }
+ c.oninput=markDraft
+ c.onchange=markDraft
+}
 async function loadExpertV3(id,details){
- const c=$('#expert-content');if(!c)return
+ const c=details.querySelector('#expert-content');if(!c)return
  const epoch=details._expertEpoch||0
+ details.dataset.loading='1'
  c.textContent='正在读取高级配置…'
  try{
   const stored=await api(`/api/accounts/${id}/expert`)
@@ -344,36 +391,11 @@ async function loadExpertV3(id,details){
   }
   const network=editorNetworkV9($('#network-select')?.value||'tcp')
   const security=String($('#security-select')?.value||'none').toLowerCase()
-  const preview=syntheticExpertV6(stored.protocol,network==='ws'?'websocket':network,security)
-  const changed=preview.method!==stored.method||preview.security!==stored.security
-  const d=changed?{
-   ...stored,...preview,
-   fallbacksJson:preview.supportsFallbacks?stored.fallbacksJson:'[]'
-  }:stored
-  c.innerHTML=renderExpertV3(d)
-  details.dataset.loaded='1'
-  details._expertData=null
-  let restored=false
-  for(const [id,saved] of Object.entries(details._expertDraft||{})){
-   const node=document.getElementById(id)
-   if(!node||node.readOnly)continue
-   if(node.type==='checkbox')node.checked=Boolean(saved)
-   else node.value=String(saved)
-   restored=true
-  }
-  // Restored draft values do not emit input events; the selector must
-  // always match the actual Target and Server Names.
-  if(typeof syncRealityPresetSelectionV1==='function')syncRealityPresetSelectionV1()
-  if(restored)details._expertData=d
-  const markDraft=e=>{
-   const el=e.target
-   if(!el?.id||el.id==='expert-reality-template'||el.readOnly||!el.matches('input,select,textarea'))return
-   if(!details._expertDraft)details._expertDraft={}
-   details._expertDraft[el.id]=el.type==='checkbox'?el.checked:el.value
-   details._expertData=d
-  }
-  c.oninput=markDraft
-  c.onchange=markDraft
+  const current=expertCapabilitiesV3(stored.protocol,network,security)
+  // Recalculate which sections apply, not the values of fields that still apply.
+  const d={...stored,...current}
+  if(current.supportsXhttp&&stored.method!=='xhttp')d.xhttpMode='auto'
+  mountExpertEditorV3(details,d)
  }catch(e){
   if((details._expertEpoch||0)===epoch){
    // A transient GET error must be retryable after closing/reopening Advanced.
@@ -381,6 +403,8 @@ async function loadExpertV3(id,details){
    details._expertData=null
    c.innerHTML=`<p class="error tiny">${esc(e.message)}（收起并重新展开可重试）</p>`
   }
+ }finally{
+  if((details._expertEpoch||0)===epoch)delete details.dataset.loading
  }
 }
 async function toggleAccountV3(id,enabled,button){
@@ -553,24 +577,10 @@ function initV3(){
 }
 document.addEventListener('DOMContentLoaded',initV3)
 
-function reorderExpertSections(root){
- const body=root.querySelector('.expert-body')||root
- const sections=[...body.querySelectorAll('.expert-section')]
- const byTitle=title=>sections.find(section=>section.querySelector('.expert-section-title')?.textContent?.trim().startsWith(title))
- const xhttp=body.querySelector('#expert-xhttp-mode')?.closest('.expert-section')||byTitle('XHTTP')
- if(xhttp){
-  const reality=body.querySelector('#expert-reality-target')?.closest('.expert-section')||byTitle('REALITY')
-  const tls=body.querySelector('#expert-tls-alpn')?.closest('.expert-section')||byTitle('TLS')
-  const security=reality||tls
-  if(security)body.insertBefore(xhttp,security)
- }
-}
-
 function renderExpertV3(config){
  const template=document.createElement('template')
  template.innerHTML=expertMarkup(config)
  const root=template.content
- reorderExpertSections(root)
  applyXHTTPDefaultHints(root)
  upgradeFallbackEditor(root)
  insertRealityPreset(root)

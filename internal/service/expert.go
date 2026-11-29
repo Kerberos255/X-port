@@ -68,9 +68,6 @@ func (s *Accounts) Expert(id int64) (ExpertConfig, error) {
 }
 
 func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error) {
-	if err := validateExpertConfig(in); err != nil {
-		return ExpertConfig{}, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -82,16 +79,36 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 	if idx < 0 {
 		return ExpertConfig{}, errors.New("account not found")
 	}
-	// A no-op expert save must not normalize legacy JSON and accidentally
-	// restart a live Xray service just after a panel-only upgrade.
-	if existing, err := expertView(old[idx]); err == nil && expertInputUnchanged(existing, in) {
-		return existing, nil
-	}
 	next := copyAccounts(old)
-	a := &next[idx]
-	settings, stream, err := expertMaps(*a)
+	if err := applyExpertInput(&next[idx], in); err != nil {
+		return ExpertConfig{}, err
+	}
+	if accountStateEqual(old[idx], next[idx]) {
+		return expertView(old[idx])
+	}
+	if err := s.applyAccountChange(old, next); err != nil {
+		return ExpertConfig{}, err
+	}
+	saved, err := s.raw(id)
 	if err != nil {
 		return ExpertConfig{}, err
+	}
+	return expertView(saved)
+}
+
+// applyExpertInput modifies only the draft. Both editor saves and the standalone
+// expert API use the same rules before applying an account change.
+func applyExpertInput(a *model.Account, in ExpertConfig) error {
+	if err := validateExpertConfig(in); err != nil {
+		return err
+	}
+	// Do not normalize an unchanged legacy configuration and restart Xray.
+	if existing, err := expertView(*a); err == nil && expertInputUnchanged(existing, in) {
+		return nil
+	}
+	settings, stream, err := expertMaps(*a)
+	if err != nil {
+		return err
 	}
 	protocol := strings.ToLower(strings.TrimSpace(a.Protocol))
 	method := expertMethod(stream, protocol)
@@ -102,14 +119,14 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 
 	fallbacks, err := parseExpertArray(in.FallbacksJSON, "fallbacks")
 	if err != nil {
-		return ExpertConfig{}, err
+		return err
 	}
 	if len(fallbacks) > 0 {
 		if protocol != "vless" && protocol != "trojan" {
-			return ExpertConfig{}, errors.New("fallbacks are supported only for VLESS or Trojan")
+			return errors.New("fallbacks are supported only for VLESS or Trojan")
 		}
 		if method != "raw" || security != "tls" {
-			return ExpertConfig{}, errors.New("fallbacks require RAW/TCP transport with TLS")
+			return errors.New("fallbacks require RAW/TCP transport with TLS")
 		}
 		settings["fallbacks"] = fallbacks
 	} else {
@@ -139,10 +156,10 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 
 	header, hasHeader, err := parseExpertObject(in.HTTPHeaderJSON, "HTTP camouflage header")
 	if err != nil {
-		return ExpertConfig{}, err
+		return err
 	}
 	if hasHeader && method != "raw" {
-		return ExpertConfig{}, errors.New("HTTP camouflage header requires RAW/TCP transport")
+		return errors.New("HTTP camouflage header requires RAW/TCP transport")
 	}
 	if method == "raw" {
 		key := expertRawKey(stream)
@@ -150,7 +167,7 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 		if hasHeader {
 			typ := strings.ToLower(strings.TrimSpace(expertString(header["type"])))
 			if typ != "none" && typ != "http" {
-				return ExpertConfig{}, errors.New("HTTP camouflage header type must be none or http")
+				return errors.New("HTTP camouflage header type must be none or http")
 			}
 			raw["header"] = header
 		} else {
@@ -174,7 +191,7 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 		}
 		if strings.TrimSpace(in.RealityPrivateKey) != "" {
 			if _, err := deriveRealityPublicKey(in.RealityPrivateKey); err != nil {
-				return ExpertConfig{}, err
+				return err
 			}
 			r["privateKey"] = strings.TrimSpace(in.RealityPrivateKey)
 		}
@@ -215,7 +232,7 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 		}
 		certs, err := parseExpertArray(in.TLSCertificatesJSON, "TLS certificates")
 		if err != nil {
-			return ExpertConfig{}, err
+			return err
 		}
 		if len(certs) > 0 {
 			tls["certificates"] = certs
@@ -237,7 +254,7 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 		switch mode {
 		case "", "auto", "packet-up", "stream-up", "stream-one":
 		default:
-			return ExpertConfig{}, fmt.Errorf("unsupported XHTTP mode %q", mode)
+			return fmt.Errorf("unsupported XHTTP mode %q", mode)
 		}
 		setExpertString(x, "mode", mode)
 		setExpertString(target, "xPaddingBytes", in.XHTTPXPaddingBytes)
@@ -262,24 +279,16 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 
 	settingsJSON, err := json.Marshal(settings)
 	if err != nil {
-		return ExpertConfig{}, err
+		return err
 	}
 	streamJSON, err := json.Marshal(stream)
 	if err != nil {
-		return ExpertConfig{}, err
+		return err
 	}
 	a.SettingsJSON = string(settingsJSON)
 	a.StreamSettingsJSON = string(streamJSON)
 	a.UpdatedAt = time.Now().UnixMilli()
-	if accountStateEqual(old[idx], *a) { return expertView(old[idx]) }
-	if err := s.applyAccountChange(old, next); err != nil {
-		return ExpertConfig{}, err
-	}
-	saved, err := s.raw(id)
-	if err != nil {
-		return ExpertConfig{}, err
-	}
-	return expertView(saved)
+	return nil
 }
 
 func expertView(a model.Account) (ExpertConfig, error) {

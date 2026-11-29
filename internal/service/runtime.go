@@ -107,33 +107,30 @@ func (s *Accounts) RestartCore(ctx context.Context, restart func() error) (settl
 }
 
 func (s *Accounts) enforceTrafficPolicy(now time.Time) error {
-	current, err := s.store.Accounts(); if err != nil { return err }
-	next := copyAccounts(current)
-	dbChanged, configChanged := false, false
+	current, err := s.store.Accounts()
+	if err != nil { return err }
+	var next []model.Account
+	configChanged := false
 	nowMS := now.UnixMilli()
-
-	for i := range next {
-		a := &next[i]
-		changedThis := false
+	for i, a := range current {
 		expired := a.ExpiryTime > 0 && nowMS >= a.ExpiryTime
 		overQuota := a.QuotaBytes > 0 && a.UpBytes+a.DownBytes >= a.QuotaBytes
 		switch {
-		case expired && a.Enabled:
+		case expired && (a.Enabled || a.DisabledReason == "quota"):
 			a.Enabled, a.DisabledReason = false, "expiry"
-			configChanged, changedThis = true, true
 		case overQuota && a.Enabled:
 			a.Enabled, a.DisabledReason = false, "quota"
-			configChanged, changedThis = true, true
-		case expired && a.DisabledReason == "quota":
-			a.DisabledReason = "expiry"
-			changedThis = true
 		case !expired && !overQuota && !a.Enabled && a.DisabledReason == "quota":
 			a.Enabled, a.DisabledReason = true, ""
-			configChanged, changedThis = true, true
+		default:
+			continue
 		}
-		if changedThis { a.UpdatedAt = nowMS; dbChanged = true }
+		if next == nil { next = copyAccounts(current) }
+		configChanged = configChanged || a.Enabled != current[i].Enabled
+		a.UpdatedAt = nowMS
+		next[i] = a
 	}
-	if !dbChanged && !configChanged { return nil }
+	if next == nil { return nil }
 	if s.trafficPolicyGuard != nil {
 		release, ok := s.trafficPolicyGuard()
 		if !ok {

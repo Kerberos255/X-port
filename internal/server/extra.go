@@ -3,7 +3,6 @@ package server
 import (
 	"log"
 	"archive/zip"
-	"encoding/json"
 	"bytes"
 	"fmt"
 	"io"
@@ -99,22 +98,57 @@ func (s *Server) updateGeodata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
-	if !s.acquireMaintenance(w) { return }
-	defer s.maintenanceMu.Unlock()
-	dir := s.backupDir(); if dir == "" { writeError(w, 503, "backup directory is not configured"); return }
-	if err := os.MkdirAll(dir, 0750); err != nil { writeError(w, 500, err.Error()); return }
-	name := "xport-import-" + time.Now().Format("20060102-150405.000") + ".json.gz"
-	path := filepath.Join(dir, name); tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600); if err != nil { writeError(w, 500, err.Error()); return }
-	n, copyErr := io.Copy(f, io.LimitReader(http.MaxBytesReader(w, r.Body, 64<<20+1), 64<<20+1)); closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || n > 64<<20 {
-		_ = os.Remove(tmp)
-		if n > 64<<20 { writeError(w, http.StatusRequestEntityTooLarge, "backup exceeds 64 MiB limit"); return }
-		if copyErr != nil { writeError(w, 400, copyErr.Error()); return }; writeError(w, 500, closeErr.Error()); return
+	if !s.acquireMaintenance(w) {
+		return
 	}
-	if err := os.Rename(tmp, path); err != nil { _ = os.Remove(tmp); writeError(w, 500, err.Error()); return }
-	if _, err := backup.Load(dir, name); err != nil { _ = os.Remove(path); writeError(w, 400, "invalid X-port backup: "+err.Error()); return }
-	st, err := os.Stat(path); if err != nil { writeError(w, 500, err.Error()); return }
+	defer s.maintenanceMu.Unlock()
+	dir := s.backupDir()
+	if dir == "" {
+		writeError(w, 503, "backup directory is not configured")
+		return
+	}
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	f, err := os.CreateTemp(dir, ".xport-import-*.tmp")
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	n, copyErr := io.Copy(f, http.MaxBytesReader(w, r.Body, backup.MaxArchiveBytes+1))
+	if n > backup.MaxArchiveBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "backup exceeds 64 MiB limit")
+		return
+	}
+	if copyErr != nil {
+		writeError(w, 400, copyErr.Error())
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if _, err := backup.Read(f); err != nil {
+		writeError(w, 400, "invalid X-port backup: "+err.Error())
+		return
+	}
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if err := f.Close(); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	name := "xport-import-" + time.Now().Format("20060102-150405.000") + ".json.gz"
+	if err := os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 201, backup.Info{Name: name, Size: st.Size(), CreatedAt: st.ModTime().UnixMilli()})
 }
 
@@ -130,20 +164,7 @@ func (s *Server) restartPanel(w http.ResponseWriter, r *http.Request) {
 // A pending native firewall rollback must not be interrupted by a panel
 // upgrade. Return only a boolean; never expose confirmation tokens here.
 func (s *Server) hasPendingFirewallChanges()(bool,error){
- settings,err:=s.store.Settings()
- if err!=nil{return false,err}
- now:=time.Now().UnixMilli()
- for key,value:=range settings{
-  if !strings.HasPrefix(key,"firewall_pending:")||value==""{continue}
-  var pending firewallPending
-  // Malformed metadata must never quietly permit a restart.
-  if err:=json.Unmarshal([]byte(value),&pending);err!=nil||pending.Deadline<=0{return true,nil}
-  // Native timers survive X-port process restarts. Once an unconfirmed
-  // recovery deadline has passed with a 60-second scheduling grace, stale
-  // database metadata should not freeze all future panel upgrades.
-  if now<pending.Deadline+60_000{return true,nil}
- }
- return false,nil
+ return s.store.HasPendingFirewallChanges()
 }
 // The public version probe returns the binary version and a random process
 // generation. Session cookies are invalidated by restarts, so this endpoint
@@ -187,51 +208,37 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 	if pending{writeError(w,409,"confirm or restore pending firewall changes before updating X-port");return}
 	u, err := panelSelfUpdater(); if err != nil { writeError(w, 500, err.Error()); return }
 	ctx, cancel := contextWithTimeout(r, 2*time.Minute); defer cancel()
-	info, previous, err := u.Stage(ctx); if err != nil { writeError(w, 502, err.Error()); return }
-	if previous == "" { writeJSON(w, 200, info); return }
-	binary := strings.TrimSuffix(previous, ".previous")
-	// Recheck while holding the firewall mutation lock. A rule may have
-	// entered its 120-second confirmation window while Stage downloaded.
+	info, prepared, err := u.Prepare(ctx)
+	if err != nil { writeError(w, 502, err.Error()); return }
+	if prepared == nil { writeJSON(w, 200, info); return }
+	armed := false
+	defer func() { if !armed { prepared.Discard() } }()
+	// Recheck after download, before the supervisor can activate anything.
 	s.firewallMu.Lock()
-	pending,err=s.hasPendingFirewallChanges()
-	if err!=nil||pending{
-		s.firewallMu.Unlock()
-		restoreErr:=u.Restore(previous)
-		if restoreErr!=nil{writeError(w,500,"update deferred; failed to restore staged binary: "+restoreErr.Error());return}
-		if err!=nil{writeError(w,500,"cannot verify pending firewall changes");return}
-		writeError(w,409,"firewall confirmation is pending; update deferred")
-		return
-	}
+	defer s.firewallMu.Unlock()
+	pending, err = s.hasPendingFirewallChanges()
+	if err != nil { writeError(w, 500, "cannot verify pending firewall changes"); return }
+	if pending { writeError(w, 409, "firewall confirmation is pending; update deferred"); return }
 	statusPath := s.panelUpdateResultPath()
-	var scheduleErr error
 	if statusPath != "" {
-		scheduleErr = writePanelUpdateResult(statusPath, req.OperationID, "pending")
+		if err := writePanelUpdateResult(statusPath, req.OperationID, "pending"); err != nil {
+			writeError(w, 500, "cannot record pending X-port update: "+err.Error()); return
+		}
 	}
-	if scheduleErr == nil {
-		scheduleErr = ops.ScheduleVerifiedBinaryRestartWithStatus(s.panelService, binary, previous, time.Second, statusPath, req.OperationID)
-	}
-	if scheduleErr == nil && statusPath == "" { s.panelHandoffUntil = time.Now().Add(30 * time.Second) }
-	s.firewallMu.Unlock()
-	if scheduleErr!=nil{
-		status, err := recoverPanelScheduleFailure(scheduleErr, func() error { return u.Restore(previous) })
+	scheduleErr := ops.SchedulePanelActivation(s.panelService, prepared.Binary, prepared.Candidate, time.Second, statusPath, req.OperationID)
+	if scheduleErr == nil { scheduleErr = prepared.Arm() }
+	if scheduleErr != nil {
 		if statusPath != "" {
-			outcome := "rolled_back"
-			if status == http.StatusInternalServerError { outcome = "rollback_failed" }
-			if reportErr := writePanelUpdateResult(statusPath, req.OperationID, outcome); reportErr != nil {
-				log.Printf("could not record X-port update outcome: %v", reportErr)
+			if err := writePanelUpdateResult(statusPath, req.OperationID, "rolled_back"); err != nil {
+				log.Printf("could not record X-port update outcome: %v", err)
 			}
 		}
-		writeError(w, status, err.Error())
+		writeError(w, 502, "X-port activation was not armed: "+scheduleErr.Error())
 		return
 	}
+	armed = true
+	if statusPath == "" { s.panelHandoffUntil = time.Now().Add(30*time.Second) }
 	response := map[string]any{"update": info, "scheduled": true}
 	if statusPath != "" { response["operationId"] = req.OperationID }
 	writeJSON(w, http.StatusAccepted, response)
-}
-
-func recoverPanelScheduleFailure(scheduleErr error, restore func() error) (int, error) {
-	if err := restore(); err != nil {
-		return http.StatusInternalServerError, fmt.Errorf("X-port restart scheduling failed: %w; binary rollback could not be confirmed: %w", scheduleErr, err)
-	}
-	return http.StatusBadGateway, fmt.Errorf("X-port restart scheduling failed; previous binary restored: %w", scheduleErr)
 }

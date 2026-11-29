@@ -74,7 +74,6 @@ cat > "$TMP/__mock.js" <<'JS'
   globalThis.__mockCreatedAccount = null
   globalThis.__mockCreateCalls = 0
   globalThis.__mockCreateMaintenanceBusy=0
-  globalThis.__mockExpertMaintenanceBusy=0
   globalThis.__mockRejectedMaintenanceWrites=0
   globalThis.__mockCreatedRequest = null
   globalThis.__mockNewExpert = null
@@ -133,6 +132,17 @@ cat > "$TMP/__mock.js" <<'JS'
     const u = new URL(typeof input === 'string' ? input : input.url, location.href)
     const path = u.pathname
     const method = String(init.method || 'GET').toUpperCase()
+    if (path === '/api/login' && method === 'POST') {
+      globalThis.__mockLoggedIn = true
+      return json({ok:true})
+    }
+    if (path === '/api/accounts' && method === 'GET') globalThis.__mockAccountsCalls = (globalThis.__mockAccountsCalls || 0) + 1
+    if (path === '/api/xray/update' && method === 'GET') globalThis.__mockXrayCheckCalls = (globalThis.__mockXrayCheckCalls || 0) + 1
+    if (path === '/api/accounts' && !globalThis.__mockLoggedIn) {
+      globalThis.__mockAccountsCalledBeforeLogin = true
+      return new Promise(()=>{})
+    }
+    if (path === '/api/overview' && !globalThis.__mockLoggedIn) return json({error:'unauthorized'},401)
     if (path === '/api/overview') return json({
       system: {hostname:'ci-node', os:'Linux', distribution:'Linux', kernelVersion:'test', systemType:'linux', hostAddress:'127.0.0.1',hostIPv6:'2001:db8::1234',cpuCores:4,load5:0.2,load15:0.3, bootTime:0,
         uptimeSeconds:100, cpuPercent:1, load1:0.1, memoryUsed:1, memoryTotal:2, diskUsed:1, diskTotal:2,
@@ -143,6 +153,18 @@ cat > "$TMP/__mock.js" <<'JS'
       ...(globalThis.__mockAccountDeleted?[]:[account]),
       ...(globalThis.__mockCreatedAccount?[globalThis.__mockCreatedAccount]:[])
     ]})
+    const applyNewExpert=body=>{
+      if(!body)return
+      globalThis.__mockNewExpertWrites++
+      globalThis.__mockNewExpert={
+        ...body,supportsReality:body.security==='reality',supportsTls:body.security==='tls',
+        supportsXhttp:body.method==='xhttp',supportsFallbacks:false,supportsHttpHeader:false,
+        ...(body.security==='reality'?{
+          realityPrivateKey:body.realityPrivateKey||'fixture-generated-key',
+          realityShortIds:body.realityShortIds?.length?body.realityShortIds:['0123456789abcdef']
+        }:{})
+      }
+    }
     if (path === '/api/accounts' && method === 'POST') {
       if(globalThis.__mockCreateMaintenanceBusy>0){
         globalThis.__mockCreateMaintenanceBusy--
@@ -157,7 +179,9 @@ cat > "$TMP/__mock.js" <<'JS'
           protocol:body.protocol,credential:body.credential||account.credential,enabled:Boolean(body.enabled),editable:true,upBytes:0,downBytes:0,
           quotaBytes:Number(body.quotaBytes||0),expiryTime:Number(body.expiryTime||0),
           monthlyReset:Boolean(body.monthlyReset),network:body.network,security:body.security,
-          serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId}
+          serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId,
+          flow:body.flow,host:body.host,path:body.path,serviceName:body.serviceName}
+        applyNewExpert(body.expert)
         return json({error:'port '+(body.port||23741)+' is already used by "'+body.name+'"'},400)
       }
       if(globalThis.__mockCreateMode==='real-conflict')
@@ -166,7 +190,9 @@ cat > "$TMP/__mock.js" <<'JS'
         protocol:body.protocol,credential:body.credential||account.credential,enabled:Boolean(body.enabled),editable:true,upBytes:0,downBytes:0,
           quotaBytes:Number(body.quotaBytes||0),expiryTime:Number(body.expiryTime||0),
           monthlyReset:Boolean(body.monthlyReset),network:body.network,security:body.security,
-          serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId}
+          serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId,
+          flow:body.flow,host:body.host,path:body.path,serviceName:body.serviceName}
+      applyNewExpert(body.expert)
       return json(globalThis.__mockCreatedAccount,201)
     }
     if (path === '/api/accounts/1/clone' && method === 'POST') {
@@ -195,11 +221,13 @@ cat > "$TMP/__mock.js" <<'JS'
       Object.assign(account,{name:body.name,port:body.port,enabled:Boolean(body.enabled),
         monthlyReset:Boolean(body.monthlyReset),quotaBytes:Number(body.quotaBytes||0),
         expiryTime:Number(body.expiryTime||0),security:body.security,network:body.network,
-        serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId})
+        serverName:body.serverName,dest:body.dest,privateKey:body.privateKey,shortId:body.shortId,
+          flow:body.flow,host:body.host,path:body.path,serviceName:body.serviceName})
       Object.assign(expert,{security:body.security,method:body.network==='tcp'?'raw':body.network,
         supportsReality:body.security==='reality',supportsTls:body.security==='tls',
         supportsFallbacks:body.security==='tls'&&body.network==='tcp',
         supportsHttpHeader:body.network==='tcp',supportsXhttp:body.network==='xhttp'})
+      if(body.expert){globalThis.__mockExpertWrites++;Object.assign(expert,body.expert)}
       return json(account)
     }
     if (path === '/api/accounts/1/traffic' && method === 'GET')
@@ -214,14 +242,18 @@ cat > "$TMP/__mock.js" <<'JS'
       globalThis.__mockEditCalls++
       const body=JSON.parse(init.body||'{}')
       if(!globalThis.__mockCreatedAccount)return json({error:'missing account'},404)
+      if(globalThis.__mockEditDrop==='before')return Promise.reject(new TypeError('Failed to fetch'))
       Object.assign(globalThis.__mockCreatedAccount,{
         name:body.name,credential:body.credential||globalThis.__mockCreatedAccount.credential,
         port:body.port||globalThis.__mockCreatedAccount.port,
         enabled:Boolean(body.enabled),monthlyReset:Boolean(body.monthlyReset),
         quotaBytes:Number(body.quotaBytes||0),expiryTime:Number(body.expiryTime||0),
         network:body.network,security:body.security,serverName:body.serverName,
-        dest:body.dest,privateKey:body.privateKey,shortId:body.shortId
+        dest:body.dest,privateKey:body.privateKey,shortId:body.shortId,
+        flow:body.flow,host:body.host,path:body.path,serviceName:body.serviceName
       })
+      applyNewExpert(body.expert)
+      if(globalThis.__mockEditDrop==='after')return Promise.reject(new TypeError('Failed to fetch'))
       return json(globalThis.__mockCreatedAccount)
     }
     if (path === '/api/accounts/2' && method === 'GET')
@@ -237,20 +269,8 @@ cat > "$TMP/__mock.js" <<'JS'
     if (path === '/api/accounts/1/share' && method === 'GET')
       return globalThis.__mockShareFail?json({error:'share endpoint unavailable'},503):
         json({uri:globalThis.__mockShareURI})
-    if (path === '/api/accounts/2/expert' && method === 'PUT') {
-      if(globalThis.__mockExpertMaintenanceBusy>0){
-        globalThis.__mockExpertMaintenanceBusy--
-        globalThis.__mockRejectedMaintenanceWrites++
-        return json({error:'another maintenance operation is in progress'},409)
-      }
-      const body=JSON.parse(init.body||'{}')
-      globalThis.__mockNewExpertWrites++
-      globalThis.__mockNewExpert={
-        ...body,supportsReality:body.security==='reality',supportsTls:body.security==='tls',
-        supportsXhttp:body.method==='xhttp',supportsFallbacks:false,supportsHttpHeader:false
-      }
-      return json(globalThis.__mockNewExpert)
-    }
+    if (/^\/api\/accounts\/\d+\/expert$/.test(path) && method === 'PUT')
+      return json({error:'the editor must submit expert settings in the account write'},400)
     if (path === '/api/accounts/2/expert' && method === 'GET')
       return json(globalThis.__mockNewExpert||{})
     if (path === '/api/accounts/1/expert' && method === 'GET') {
@@ -263,11 +283,6 @@ cat > "$TMP/__mock.js" <<'JS'
         const snapshot=JSON.parse(JSON.stringify(expert))
         return new Promise(resolve=>{globalThis.__releaseHeldExpertRead=()=>resolve(json(snapshot))})
       }
-      return json(expert)
-    }
-    if (path === '/api/accounts/1/expert' && method === 'PUT') {
-      globalThis.__mockExpertWrites++
-      Object.assign(expert,JSON.parse(init.body||'{}'))
       return json(expert)
     }
     if (path === '/api/accounts/online') return json(globalThis.__mockAccountOnline || {connections:{}})
@@ -534,7 +549,16 @@ cat > "$TMP/__driver.js" <<'JS'
   }
   window.addEventListener('load', async () => {
     try {
+      await waitFor('#login:not(.hidden)')
+      if (!document.querySelector('#app').classList.contains('hidden') ||
+          globalThis.__mockAccountsCalledBeforeLogin)
+        throw new Error('an unauthorized overview opened the app or fetched accounts')
+      document.querySelector('#login-user').value = 'fixture'
+      document.querySelector('#login-pass').value = 'fixture-password-only'
+      document.querySelector('#login-form').requestSubmit()
       await waitFor('#app:not(.hidden)')
+      if (globalThis.__mockAccountsCalls || globalThis.__mockXrayCheckCalls)
+        throw new Error('opening overview must not fetch accounts or release metadata')
       // Five real navigation button clicks: order, active page, unified
       // SVG sizing, and no missing sections. This must not be a static
       // screenshot-only assertion.
@@ -558,6 +582,8 @@ cat > "$TMP/__driver.js" <<'JS'
            !button.classList.contains('active'))
           throw new Error('navigation click did not activate requested page: '+button.dataset.page)
       }
+      if (!globalThis.__mockAccountsCalls || !globalThis.__mockXrayCheckCalls)
+        throw new Error('accounts and Xray pages did not fetch their own data')
       navBtns[0].click()
       await waitFor('#page-overview.active')
       const gauges = document.querySelectorAll('#page-overview .status-gauge-ring')
@@ -864,12 +890,45 @@ cat > "$TMP/__driver.js" <<'JS'
       const advanced = await waitFor('#account-advanced')
       advanced.querySelector('summary').click()
       const proxySwitch=await waitFor('#expert-proxy')
-      const proxyCopy=proxySwitch.parentElement.querySelector('.proxy-protocol-copy')
+      const proxyCopy=proxySwitch.closest('.editor-policy').querySelector('.editor-policy-copy')
+      if(proxySwitch.getAttribute('role')!=='switch') throw new Error('PROXY control is not an accessible switch')
       proxyCopy.click()
-      if(proxySwitch.checked) throw new Error('advanced PROXY copy toggled checkbox')
-      proxySwitch.click()
-      if(!proxySwitch.checked) throw new Error('advanced PROXY control did not toggle')
-      proxySwitch.click()
+      if(proxySwitch.checked) throw new Error('advanced PROXY copy toggled switch')
+      proxySwitch.nextElementSibling.click()
+      if(!proxySwitch.checked) throw new Error('advanced PROXY switch track did not toggle')
+      proxySwitch.nextElementSibling.click()
+      if(proxySwitch.checked) throw new Error('advanced PROXY switch did not toggle off')
+      if(!advanced.querySelector('summary > svg.advanced-chevron[aria-hidden="true"]'))
+        throw new Error('advanced disclosure is missing its decorative chevron')
+      for(const [caps,expected] of [
+        [{},['通用']],
+        [{supportsReality:true},['REALITY','通用']],
+        [{supportsTls:true},['TLS','通用']],
+        [{supportsXhttp:true},['XHTTP','通用']],
+        [{supportsXhttp:true,supportsReality:true},['XHTTP','REALITY','通用']],
+        [{supportsXhttp:true,supportsTls:true},['XHTTP','TLS','通用']]
+      ]){
+        const template=document.createElement('template')
+        template.innerHTML=renderExpertV3(caps)
+        const titles=[...template.content.querySelectorAll('.expert-section-title')].map(el=>el.textContent.trim())
+        if(JSON.stringify(titles)!==JSON.stringify(expected)) throw new Error('advanced section order: '+titles)
+      }
+      const realityInput={security:'reality',acceptProxyProtocol:false,realityTarget:'example.com:443',
+        realityServerNames:['example.com'],realityShortIds:[],realityXver:0,realityMinClientVer:'',
+        realityMaxClientVer:'',realityMaxTimeDiff:0,realityShow:false,realityMldsa65Seed:'',realityPrivateKey:''}
+      const realityReadback={...realityInput,supportsReality:true,realityPrivateKey:'generated-key',
+        realityShortIds:['0123456789abcdef']}
+      const creation={creating:true}
+      if(!expertConfigMatchesV3(realityInput,realityReadback,creation)||
+         expertConfigMatchesV3(realityInput,{...realityReadback,realityShortIds:[]},creation)||
+         expertConfigMatchesV3({...realityInput,realityShortIds:['11223344']},realityReadback,creation))
+        throw new Error('advanced verification must accept generated Short IDs but reject missing or changed explicit values')
+      if(!expertConfigMatchesV3({acceptProxyProtocol:false,tlsAlpn:[],tlsCertificatesJson:'',fallbacksJson:''},
+         {acceptProxyProtocol:false,supportsTls:true,supportsFallbacks:true,tlsAlpn:null,tlsCertificatesJson:'[]',fallbacksJson:'[]'}))
+        throw new Error('advanced verification rejected equivalent empty TLS settings')
+      if(!expertConfigMatchesV3({acceptProxyProtocol:false,xhttpUplinkHttpMethod:' post '},
+         {acceptProxyProtocol:false,supportsXhttp:true,xhttpUplinkHttpMethod:'POST'}))
+        throw new Error('advanced verification rejected normalized XHTTP method')
       const fallback = await waitFor('.fallback-section')
       const dest = fallback.querySelector('[data-fallback-key="dest"]')?.value || ''
       if (dest !== '80') throw new Error(`fallback dest=${dest}`)
@@ -1214,7 +1273,7 @@ cat > "$TMP/__driver.js" <<'JS'
         privateKey:'',shortId:'',dest:''})
       Object.assign(globalThis.__mockExpert,{method:'xhttp',security:'none',
         supportsReality:false,supportsTls:false,supportsXhttp:true,
-        supportsFallbacks:false,supportsHttpHeader:false})
+        supportsFallbacks:false,supportsHttpHeader:false,xhttpMode:'packet-up',xhttpXPaddingBytes:'200-800'})
       await openAccountModalV3(state.accounts.find(a=>a.id===1))
       const xhttpForm=await waitFor('#account-form')
       const xhttpAdvanced=xhttpForm.querySelector('#account-advanced')
@@ -1230,6 +1289,9 @@ cat > "$TMP/__driver.js" <<'JS'
          !document.querySelector('#expert-reality-private')||
          document.querySelector('#expert-tls-alpn'))
         throw new Error('XHTTP + REALITY must show transport and security advanced sections together')
+      if(document.querySelector('#expert-xhttp-mode').value!=='packet-up'||
+         document.querySelector('#expert-xhttp-padding').value!=='200-800')
+        throw new Error('changing only security must not reset saved XHTTP transport options')
       const xhttpTarget=document.querySelector('#expert-reality-target')
       const xhttpNames=document.querySelector('#expert-reality-names')
       xhttpTarget.value='www.example.com:443'
@@ -1242,7 +1304,8 @@ cat > "$TMP/__driver.js" <<'JS'
          globalThis.__mockLastAccountEdit?.security!=='reality' ||
          globalThis.__mockLastAccountEdit?.serverName!=='www.example.com' ||
          globalThis.__mockLastAccountEdit?.dest!=='www.example.com:443' ||
-         globalThis.__mockExpertWrites!==xhttpWrites+1)
+         globalThis.__mockExpertWrites!==xhttpWrites+1||
+         globalThis.__mockExpert.xhttpMode!=='packet-up'||globalThis.__mockExpert.xhttpXPaddingBytes!=='200-800')
         throw new Error('persisted XHTTP to REALITY edit did not save both modes')
       await openAccountModalV3(state.accounts.find(a=>a.id===1))
       const checkXhttpAdvanced=document.querySelector('#account-advanced')
@@ -1332,6 +1395,27 @@ cat > "$TMP/__driver.js" <<'JS'
       const matrixSecurity=matrixForm.querySelector('#security-select')
       if(matrixNetwork.value!=='tcp'||matrixSecurity.value!=='reality')
         throw new Error('protocol switch to VLESS did not reset network/security correctly')
+      const setAdvancedDraft=(id,value)=>{
+        const input=document.querySelector(id)
+        if(input.type==='checkbox')input.checked=value
+        else input.value=value
+        input.dispatchEvent(new Event('change',{bubbles:true}))
+      }
+      setAdvancedDraft('#expert-reality-target','www.example.com:443')
+      setAdvancedDraft('#expert-reality-names','www.example.com')
+      setAdvancedDraft('#expert-reality-shortids','11223344')
+      setAdvancedDraft('#expert-proxy',true)
+      const assertRealityDraft=()=>{
+        if(document.querySelector('#expert-reality-target').value!=='www.example.com:443'||
+           document.querySelector('#expert-reality-shortids').value!=='11223344'||
+           !document.querySelector('#expert-proxy').checked)
+          throw new Error('new-account REALITY/Common draft was lost')
+      }
+      matrixAdvanced.open=false
+      await new Promise(resolve=>setTimeout(resolve,20))
+      matrixAdvanced.open=true
+      await new Promise(resolve=>setTimeout(resolve,20))
+      assertRealityDraft()
       matrixNetwork.value='ws'
       matrixNetwork.dispatchEvent(new Event('change',{bubbles:true}))
       if(matrixSecurity.value!=='tls'||document.querySelector('#expert-reality-target')||
@@ -1343,6 +1427,7 @@ cat > "$TMP/__driver.js" <<'JS'
       if(matrixSecurity.value!=='reality'||!document.querySelector('#expert-xhttp-mode')||
          !document.querySelector('#expert-reality-target'))
         throw new Error('WebSocket to XHTTP did not restore supported REALITY settings')
+      assertRealityDraft()
       matrixNetwork.value='grpc'
       matrixNetwork.dispatchEvent(new Event('change',{bubbles:true}))
       if(document.querySelector('#expert-xhttp-mode')||!document.querySelector('#expert-reality-target'))
@@ -2111,11 +2196,8 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('new REALITY template failed to populate Target/SNI')
       const callsBeforeNew=globalThis.__mockCreateCalls
       const rejectedBeforeNew=globalThis.__mockRejectedMaintenanceWrites
-      // Two server-side, proven pre-mutation maintenance rejections on the
-      // base POST and one on the subsequent expert PUT must not duplicate
-      // the account or cause a false failure toast.
-      globalThis.__mockCreateMaintenanceBusy=2
-      globalThis.__mockExpertMaintenanceBusy=1
+      // Proven pre-mutation maintenance rejections may retry the combined POST.
+      globalThis.__mockCreateMaintenanceBusy=3
       const newSubmitButton=newRealityForm.querySelector('button[type="submit"]')
       if(!newRealityForm.checkValidity())
         throw new Error('new-account browser form invalid before submit: '+
@@ -2133,7 +2215,6 @@ cat > "$TMP/__driver.js" <<'JS'
           createCalls:globalThis.__mockCreateCalls,
           rejected:globalThis.__mockRejectedMaintenanceWrites,
           createBusy:globalThis.__mockCreateMaintenanceBusy,
-          expertBusy:globalThis.__mockExpertMaintenanceBusy,
           createdName:globalThis.__mockCreatedAccount?.name,
           advancedWrites:globalThis.__mockNewExpertWrites,
           operationBusy:XportOperation.busy,
@@ -2190,8 +2271,7 @@ cat > "$TMP/__driver.js" <<'JS'
       editCreatedPreset.dispatchEvent(new Event('change',{bubbles:true}))
       if(editCreated.querySelector('#expert-reality-target').value!=='www.apple.com:443')
         throw new Error('editing REALITY account did not update Target')
-      globalThis.__mockEditMaintenanceBusy=1
-      globalThis.__mockExpertMaintenanceBusy=1
+      globalThis.__mockEditMaintenanceBusy=2
       const editBefore=globalThis.__mockEditCalls
       const expertBefore=globalThis.__mockNewExpertWrites
       const rejectedBeforeEdit=globalThis.__mockRejectedMaintenanceWrites
@@ -2213,7 +2293,6 @@ cat > "$TMP/__driver.js" <<'JS'
           expertWrites:globalThis.__mockNewExpertWrites,
           rejectedWrites:globalThis.__mockRejectedMaintenanceWrites,
           editBusy:globalThis.__mockEditMaintenanceBusy,
-          expertBusy:globalThis.__mockExpertMaintenanceBusy,
           savedName:globalThis.__mockCreatedAccount?.name,
           operationBusy:XportOperation.busy,
           toast:document.querySelector('#toast')?.textContent?.slice(0,190)
@@ -2248,6 +2327,28 @@ cat > "$TMP/__driver.js" <<'JS'
       if(reopenedEdited.querySelector('#save-expert'))
         throw new Error('advanced editor unexpectedly offers a duplicate save action')
       reopenedEdited.querySelector('#cancel-form').click()
+
+      // Same name and port cannot prove an interrupted edit changed transport.
+      for(const stage of ['before','after']){
+        globalThis.__mockEditDrop=stage
+        const writes=globalThis.__mockEditCalls
+        editedRow().click()
+        const lostEdit=await waitFor('#account-form')
+        const lostNetwork=lostEdit.querySelector('#network-select')
+        lostNetwork.value='grpc'
+        lostNetwork.dispatchEvent(new Event('change',{bubbles:true}))
+        await lostEdit.onsubmit({preventDefault(){},currentTarget:lostEdit})
+        const toast=document.querySelector('#toast').textContent
+        if(globalThis.__mockEditCalls!==writes+1)throw new Error('interrupted edit was replayed')
+        if(stage==='before'){
+          if(editedAccount.network==='grpc'||/账号已更新/.test(toast)||!/未确认/.test(toast))
+            throw new Error('interrupted unapplied transport edit was reported as saved')
+          lostEdit.querySelector('#cancel-form').click()
+        }else if(editedAccount.network!=='grpc'||!/账号已更新/.test(toast)){
+          throw new Error('applied edit with lost response did not recover from read-back: '+toast)
+        }
+      }
+      delete globalThis.__mockEditDrop
 
       // Only the exact, known pre-write 409 may be retried. Another 409,
       // or any lost network response, must not replay the mutation.

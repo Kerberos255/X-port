@@ -26,6 +26,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/server"
 	"github.com/Kerberos255/X-port/internal/service"
 	"github.com/Kerberos255/X-port/internal/store"
+	sysinfo "github.com/Kerberos255/X-port/internal/system"
 	"github.com/Kerberos255/X-port/internal/xray"
 	webui "github.com/Kerberos255/X-port/web"
 )
@@ -59,7 +60,7 @@ func serve(args []string)error{
 	baseConfig:=stringSetting(st,"xray_global_config","")
 	certFile:=strings.TrimSpace(stringSetting(st,"panel_cert_file",""));keyFile:=strings.TrimSpace(stringSetting(st,"panel_key_file",""));if (certFile=="")!=(keyFile==""){return errors.New("panel_cert_file and panel_key_file must be configured together")}
 	basePath:=panelpath.Normalize(stringSetting(st,"panel_base_path",defaults.PanelBasePath))
-	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",Manager:manager})
+	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",PanelListen:listenAddr,PanelListenOverride:strings.TrimSpace(*listen),Manager:manager})
 	if recovered, err := updater.RecoverInterruptedMaintenance(); err != nil {
 		return fmt.Errorf("recover interrupted Xray maintenance: %w", err)
 	} else if recovered {
@@ -74,6 +75,7 @@ func serve(args []string)error{
 	updater.BeforeActivation = accounts.SettleBeforeActivation
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go sysinfo.SampleCPU(ctx)
 	go runtimeLoop(ctx, accounts, readTraffic)
 	srv:=&http.Server{Addr:listenAddr,Handler:panel.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:20*time.Second,WriteTimeout:2*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	scheme:="http";if certFile!=""{scheme="https"};log.Printf("X-port %s listening on %s://%s%s",version,scheme,listenAddr,basePath)
@@ -116,8 +118,8 @@ func migrateDB(args []string)error{
 	result,err:=migrate.ReadXUI(*from);if err!=nil{return err};globalConfig:="";if strings.TrimSpace(*sourceConfig)!=""{globalConfig,err=migrate.ReadGlobalXrayConfig(*sourceConfig);if err!=nil{return err}}
 	adminNames:=make([]string,0,len(result.Admins));for _,a:=range result.Admins{adminNames=append(adminNames,a.Username)};enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ");_ = enc.Encode(map[string]any{"source":*from,"compatible":len(result.Accounts),"adminUsernames":adminNames,"panelListen":result.PanelListen,"panelBasePath":result.PanelBasePath,"panelDomain":result.PanelDomain,"panelTLS":result.PanelCertFile!=""&&result.PanelKeyFile!="","globalXrayConfig":globalConfig!="","warnings":result.Warnings,"skipped":result.Skipped,"apply":*apply})
 	if !*apply{return nil};if len(result.Skipped)>0{return fmt.Errorf("refusing apply: %d source inbound(s) require attention",len(result.Skipped))};if result.PanelCertFile!=""&&result.PanelKeyFile!=""{if _,err:=tls.LoadX509KeyPair(result.PanelCertFile,result.PanelKeyFile);err!=nil{return fmt.Errorf("refusing apply: migrated panel TLS files cannot be loaded: %w",err)}}
-	st,err:=openData(*data);if err!=nil{return err};defer st.Close();if err:=st.ReplaceAccounts(result.Accounts);err!=nil{return err};if len(result.Admins)>0{if err:=st.ReplaceAdmins(result.Admins);err!=nil{return err}}
-	settings:=map[string]string{};if result.PanelListen!=""{settings["panel_listen"]=result.PanelListen};if result.PanelBasePath!=""{settings["panel_base_path"]=panelpath.Normalize(result.PanelBasePath)};if result.PanelCertFile!=""&&result.PanelKeyFile!=""{settings["panel_cert_file"]=result.PanelCertFile;settings["panel_key_file"]=result.PanelKeyFile};if result.PanelDomain!=""{settings["panel_domain"]=result.PanelDomain};if globalConfig!=""{settings["xray_global_config"]=globalConfig};for k,v:=range settings{if err:=st.SetSetting(k,v);err!=nil{return err}};return nil
+	st,err:=openData(*data);if err!=nil{return err};defer st.Close()
+	settings:=map[string]string{};if result.PanelListen!=""{settings["panel_listen"]=result.PanelListen};if result.PanelBasePath!=""{settings["panel_base_path"]=panelpath.Normalize(result.PanelBasePath)};if result.PanelCertFile!=""&&result.PanelKeyFile!=""{settings["panel_cert_file"]=result.PanelCertFile;settings["panel_key_file"]=result.PanelKeyFile};if result.PanelDomain!=""{settings["panel_domain"]=result.PanelDomain};if globalConfig!=""{settings["xray_global_config"]=globalConfig};return st.ApplyMigration(result.Accounts,result.Admins,settings)
 }
 
 func render(args []string)error{fs:=flag.NewFlagSet("render",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");output:=fs.String("output","","output config path");apiPortFlag:=fs.Int("api-port",0,"local Xray API port override");if err:=fs.Parse(args);err!=nil{return err};if *output==""{return errors.New("--output is required")};st,err:=openData(*data);if err!=nil{return err};defer st.Close();accounts,err:=st.Accounts();if err!=nil{return err};apiPort:=*apiPortFlag;if apiPort==0{apiPort=intSetting(st,"xray_api_port",defaults.XrayAPIPort)};cfg,err:=xray.BuildConfigWithBase(accounts,apiPort,stringSetting(st,"xray_global_config",""));if err!=nil{return err};if err:=os.MkdirAll(filepath.Dir(*output),0750);err!=nil{return err};tmp:=*output+".tmp";if err:=os.WriteFile(tmp,cfg,0640);err!=nil{return err};return os.Rename(tmp,*output)}

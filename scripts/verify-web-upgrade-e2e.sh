@@ -8,10 +8,15 @@ ROOT="$(pwd)"
 TMP="$(mktemp -d -t xport-web-upgrade-ci.XXXXXXXX)"
 UNIT="xport-ci-web-upgrade-$(date +%s)-$$"
 cleanup() {
+  rc=$?
+  if [[ "$rc" != 0 ]]; then
+    sudo systemctl list-units 'xport-self-update-*' --all --no-pager >&2 || true
+    sudo journalctl --no-pager -n 100 -u 'xport-self-update-*.service' >&2 || true
+  fi
   sudo systemctl stop "$UNIT.service" >/dev/null 2>&1 || true
   sudo systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
   git worktree remove --force "$TMP/old-src" >/dev/null 2>&1 || true
-  rm -rf "$TMP"
+  sudo rm -rf -- "$TMP"
 }
 trap cleanup EXIT
 
@@ -59,8 +64,28 @@ done
 health || { echo "old Web service failed startup" >&2; sudo systemctl status "$UNIT.service" --no-pager >&2 || true; sudo journalctl -u "$UNIT.service" -n 40 --no-pager >&2 || true; exit 1; }
 [[ "$(sudo systemctl show "$UNIT.service" -p RestrictAddressFamilies --value)" != *AF_NETLINK* ]] || exit 1
 
+status="$TMP/update.result"
+outcome() { sudo sed -n '2p' "$status" 2>/dev/null; }
+wait_outcome() {
+  local expected="$1"
+  for _ in $(seq 1 100); do
+    if [[ "$(outcome)" == "$expected" ]]; then return 0; fi
+    sleep .5
+  done
+  echo "Expected $expected, got $(outcome)" >&2
+  return 1
+}
+echo "[upgrade] Interrupt after supervisor scheduling, before the activation commit"
+interrupted=0
+sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" interrupt || interrupted=$?
+[[ "$interrupted" == 42 ]]
+wait_outcome rolled_back
+[[ "$("$TMP/live/xport" version)" == 0.2.8 ]]
+health
+[[ ! -e "$TMP/live/xport.previous" ]]
+
 echo "[upgrade] Stage verified candidate and schedule real external systemd restart"
-sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service"
+sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" arm
 updated=0
 for _ in $(seq 1 80); do
   if [[ "$("$TMP/live/xport" version)" == 0.2.9 ]] && health && sudo systemctl is-active --quiet "$UNIT.service"; then
@@ -70,8 +95,8 @@ for _ in $(seq 1 80); do
   sleep .5
 done
 [[ "$updated" == 1 ]] || { echo "updated X-port did not become healthy" >&2; exit 1; }
-# The supervisor checks service liveness for ten seconds.
-sleep 12
+# Do not confuse the binary swap with completed health validation.
+wait_outcome updated
 health
 [[ "$("$TMP/live/xport" version)" == 0.2.9 ]]
 [[ "$(sudo systemctl show "$UNIT.service" -p RestrictAddressFamilies --value)" != *AF_NETLINK* ]] || exit 1
@@ -98,7 +123,8 @@ if [ "$1" = version ]; then echo 0.2.10; exit 0; fi
 exit 13
 SH
 chmod 755 "$TMP/invalid-candidate"
-sudo "$TMP/upgrade-harness" 0.2.9 0.2.10 "$TMP/live/xport" "$TMP/invalid-candidate" "$UNIT.service"
+sudo "$TMP/upgrade-harness" 0.2.9 0.2.10 "$TMP/live/xport" "$TMP/invalid-candidate" "$UNIT.service" "$status" arm
+wait_outcome rolled_back
 rolled_back=0
 for _ in $(seq 1 90); do
   if [[ "$("$TMP/live/xport" version)" == 0.2.9 ]] && health && sudo systemctl is-active --quiet "$UNIT.service"; then
@@ -109,3 +135,33 @@ for _ in $(seq 1 90); do
 done
 [[ "$rolled_back" == 1 ]] || { echo "bad candidate did not roll back to healthy binary" >&2; exit 1; }
 echo "[upgrade] Bad release binary rolled back successfully; Web service and database remain usable"
+
+echo "[upgrade] Interrupt the active supervisor, check systemd restarts it from its journal"
+cat > "$TMP/interrupted-candidate" <<SH
+#!/bin/sh
+if [ "\$1" = version ]; then echo 0.2.11; exit 0; fi
+exec "$TMP/candidate" "\$@"
+SH
+chmod 755 "$TMP/interrupted-candidate"
+sudo "$TMP/upgrade-harness" 0.2.9 0.2.11 "$TMP/live/xport" "$TMP/interrupted-candidate" "$UNIT.service" "$status" arm
+supervisor=""
+for _ in $(seq 1 50); do
+  if [[ "$("$TMP/live/xport" version)" == 0.2.11 ]]; then
+    while read -r unit _; do
+      [[ "$unit" == xport-self-update-*.service ]] || continue
+      command="$(sudo systemctl show "$unit" -p ExecStart --value)"
+      if [[ "$command" == *"$TMP/live/.xport-stage-"* ]]; then
+        supervisor="$unit"
+        break
+      fi
+    done < <(sudo systemctl list-units 'xport-self-update-*.service' --type=service --state=running --no-legend --plain)
+    [[ -z "$supervisor" ]] || break
+  fi
+  sleep .1
+done
+[[ -n "$supervisor" && "$(outcome)" == pending ]] || { echo "Could not locate active disposable supervisor" >&2; exit 1; }
+sudo systemctl kill --signal=SIGKILL "$supervisor"
+wait_outcome rolled_back
+[[ "$("$TMP/live/xport" version)" == 0.2.9 ]]
+health
+echo "[upgrade] Interrupted supervisor re-entered and recovered the known previous binary"

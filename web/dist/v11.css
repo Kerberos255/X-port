@@ -35,13 +35,9 @@ html[data-theme="light"] .account-editor-footer{background:#f8fafc!important;box
 
 .field-label-line{display:flex;align-items:baseline;gap:4px;min-width:0;line-height:1.35}
 .field-inline-note{font-size:9px;font-weight:500;color:#667990;white-space:nowrap}
-.proxy-protocol-row{display:flex!important;align-items:center!important;gap:12px!important;padding:7px 0!important}
-.proxy-protocol-copy{display:flex;flex:1 1 auto;min-width:0;flex-direction:column;gap:3px}
-.proxy-protocol-copy b{font-size:10px;font-weight:600;color:#8393aa;line-height:1.35}
-.proxy-protocol-copy .field-hint{display:block;margin:0;line-height:1.45}
-.proxy-protocol-row>input[type="checkbox"]{flex:0 0 auto!important;width:16px!important;height:16px!important;margin:0 0 0 auto!important;padding:0!important;order:2}
-html[data-theme="light"] .proxy-protocol-copy b{color:#5f7188}
-@media(max-width:700px){.field-label-line{gap:3px}.field-inline-note{font-size:8.5px}.proxy-protocol-row{gap:10px!important}}
+.proxy-protocol-row .editor-policy-control>input{width:1px;height:1px;padding:0;margin:0}
+html[data-theme="light"] #account-form .proxy-protocol-row .editor-policy{color:#52647b!important}
+@media(max-width:700px){.field-label-line{gap:3px}.field-inline-note{font-size:8.5px}}
 
 /* Stable protocol/transport editor geometry. */
 .protocol-config-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 14px;min-width:0;width:100%}
@@ -388,7 +384,7 @@ html[data-theme="light"] #page-accounts .account-action[data-act="delete"]:is(:h
 .quota-controls>label{display:grid;gap:6px;min-width:0}
 #account-form .quota-controls input,#account-form #proto-fields :is(#network-select,#security-select,select[name="flow"]){height:44px;box-sizing:border-box;min-width:0;width:100%}
 .quota-reset-control{display:flex;align-items:center;box-sizing:border-box;min-height:40px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(126,155,191,.045)}
-.quota-reset-control>.editor-policy{width:100%;justify-content:space-between;flex-direction:row-reverse;white-space:normal}
+.quota-reset-control>.editor-policy,.proxy-protocol-row>.editor-policy{width:100%;justify-content:space-between;flex-direction:row-reverse;white-space:normal}
 .quota-card[data-mode="unlimited"] .quota-reset-control{background:rgba(126,155,191,.08)}
 #proto-fields>.protocol-config-grid + .protocol-auth-only-grid{margin-top:12px}
 #proto-fields .transport-service{grid-column:1/-1}
