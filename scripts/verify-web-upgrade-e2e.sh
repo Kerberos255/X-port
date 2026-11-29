@@ -8,10 +8,15 @@ ROOT="$(pwd)"
 TMP="$(mktemp -d -t xport-web-upgrade-ci.XXXXXXXX)"
 UNIT="xport-ci-web-upgrade-$(date +%s)-$$"
 cleanup() {
+  rc=$?
+  if [[ "$rc" != 0 ]]; then
+    sudo systemctl list-units 'xport-self-update-*' --all --no-pager >&2 || true
+    sudo journalctl --no-pager -n 100 -u 'xport-self-update-*.service' >&2 || true
+  fi
   sudo systemctl stop "$UNIT.service" >/dev/null 2>&1 || true
   sudo systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
   git worktree remove --force "$TMP/old-src" >/dev/null 2>&1 || true
-  rm -rf "$TMP"
+  sudo rm -rf -- "$TMP"
 }
 trap cleanup EXIT
 
