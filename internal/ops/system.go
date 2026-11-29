@@ -151,9 +151,14 @@ restore_previous() {
   if [ ! -f "$candidate.ready" ] || [ ! "$bin" -ef "$dir/expected" ]; then
     finish rolled_back
   fi
-  rm -f -- "$dir/previous.tmp"
-  ln -- "$dir/expected" "$dir/previous.tmp" &&
-    mv -fT -- "$dir/previous.tmp" "$bak" && sync -f -- "$bak" || exit 1
+  # A previous rollback can leave .previous already linked to the live
+  # inode. GNU mv refuses a same-inode move; reuse the verified backup.
+  if [ ! "$bak" -ef "$dir/expected" ]; then
+    rm -f -- "$dir/previous.tmp"
+    ln -- "$dir/expected" "$dir/previous.tmp" &&
+      mv -fT -- "$dir/previous.tmp" "$bak" || exit 1
+  fi
+  sync -f -- "$bak" || exit 1
   # Commit rollback intent before changing the live path. Keep expected until
   # a final result is published so re-entry can undo partially finished work.
   touch -- "$dir/activating" && sync -f -- "$dir" || exit 1

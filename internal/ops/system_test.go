@@ -15,7 +15,7 @@ func writeExecutable(t *testing.T, path, body string) {
 }
 
 func TestPanelSupervisorActivationRequiresArm(t *testing.T) {
-	for _, scenario := range []string{"never-armed", "stale", "activated", "unhealthy", "unhealthy-rollback"} {
+	for _, scenario := range []string{"never-armed", "stale", "activated", "same-inode-backup", "unhealthy", "unhealthy-rollback"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			stage, err := os.MkdirTemp(dir, ".xport-stage-")
@@ -31,6 +31,11 @@ func TestPanelSupervisorActivationRequiresArm(t *testing.T) {
 			writeExecutable(t, bin, "old")
 			if err := os.Link(bin, filepath.Join(stage, "expected")); err != nil {
 				t.Fatal(err)
+			}
+			if scenario == "same-inode-backup" {
+				if err := os.Link(bin, bak); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if scenario == "stale" {
 				if err := os.Remove(bin); err != nil {
@@ -58,7 +63,7 @@ func TestPanelSupervisorActivationRequiresArm(t *testing.T) {
 			if scenario == "stale" {
 				want = "unrelated-current"
 			}
-			if scenario == "activated" {
+			if scenario == "activated" || scenario == "same-inode-backup" {
 				want, outcome = "new", "updated"
 				if err != nil {
 					t.Fatalf("%v: %s", err, out)
