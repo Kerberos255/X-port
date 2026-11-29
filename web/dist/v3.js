@@ -7,6 +7,17 @@ function isTransientNetworkErrorV3(err){
  if([502,503,504].includes(Number(err?.status)))return !err?.serverError
  return !err?.status && /NetworkError|Failed to fetch|Load failed|network request|connection refused|connection reset|ERR_CONNECTION_REFUSED|ECONNREFUSED/i.test(String(err?.message||err||''))
 }
+function accountIdentityOptionsV3(account,options={}){
+ return account?.identity?{...options,headers:{...options.headers,'X-Xport-Account-Identity':account.identity}}:options
+}
+function sameAccountIdentityV3(original,current){
+ return Boolean(current)&&(!original?.identity||original.identity===current.identity)
+}
+function accountIdentityChangedV3(){
+ const err=new Error('账号已不存在或已被替换，请刷新列表后重试')
+ err.status=412
+ return err
+}
 function sleepV3(ms){return new Promise(r=>setTimeout(r,ms))}
 async function waitForPanelV3(timeoutMs=20000){
  const deadline=Date.now()+timeoutMs
@@ -322,7 +333,7 @@ function renderAccountsV3(){
  $$('.account-row').forEach(row=>row.onclick=e=>{
   const b=e.target.closest('button[data-act]');if(!b||b.disabled)return
   const id=Number(row.dataset.id),a=state.accounts.find(x=>x.id===id)
-  ;({edit:()=>openAccountModalV3(a),clone:()=>openCloneModal(id),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a),toggle:()=>toggleAccountV3(id,!a.enabled,b)})[b.dataset.act]?.()
+  ;({edit:()=>openAccountModalV3(a),clone:()=>openCloneModal(id),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a),toggle:()=>toggleAccountV3(id,!a.enabled,b,a)})[b.dataset.act]?.()
  })
 }
 
@@ -375,13 +386,13 @@ function mountExpertEditorV3(details,d,{submitDefaults=false}={}){
  c.oninput=markDraft
  c.onchange=markDraft
 }
-async function loadExpertV3(id,details){
+async function loadExpertV3(id,details,account){
  const c=details.querySelector('#expert-content');if(!c)return
  const epoch=details._expertEpoch||0
  details.dataset.loading='1'
  c.textContent='正在读取高级配置…'
  try{
-  const stored=await api(`/api/accounts/${id}/expert`)
+  const stored=await api(`/api/accounts/${id}/expert`,accountIdentityOptionsV3(account))
   // An earlier request must not repaint a newly selected security mode.
   if($('#account-advanced')!==details||(details._expertEpoch||0)!==epoch)return
   if(!details.open){
@@ -407,18 +418,18 @@ async function loadExpertV3(id,details){
   if((details._expertEpoch||0)===epoch)delete details.dataset.loading
  }
 }
-async function toggleAccountV3(id,enabled,button){
+async function toggleAccountV3(id,enabled,button,account){
  if(button.disabled)return
  button.disabled=true
  try{
   const result=await XportOperation.run({
    title:enabled?'正在启用账号':'正在停用账号',detail:'账号 '+id,
    perform:()=>applyConfirmedMutationV3(
-    ()=>api(`/api/accounts/${id}/enabled`,{method:'PATCH',body:JSON.stringify({enabled})}),
-    async()=>{const cur=await api(`/api/accounts/${id}`);return Boolean(cur.enabled)===enabled}),
+    ()=>api(`/api/accounts/${id}/enabled`,accountIdentityOptionsV3(account,{method:'PATCH',body:JSON.stringify({enabled})})),
+    async()=>{const cur=await api(`/api/accounts/${id}`);return sameAccountIdentityV3(account,cur)&&Boolean(cur.enabled)===enabled}),
    verify:async()=>{
     const rows=await XportOperation.refreshAccounts()
-    if(!rows.some(a=>Number(a.id)===id&&Boolean(a.enabled)===enabled))
+    if(!rows.some(a=>Number(a.id)===id&&sameAccountIdentityV3(account,a)&&Boolean(a.enabled)===enabled))
      throw uncertainMutationV3('账号启停状态未在最新列表中确认')
    }
   })
@@ -457,7 +468,7 @@ async function openCloneModal(id){
     title:'正在克隆账号',detail:name,
     perform:async()=>{
      const result=await createAccountWithRecoveryV3(body,before,
-      ()=>api(`/api/accounts/${id}/clone`,{method:'POST',body:JSON.stringify({name,port})}))
+      ()=>api(`/api/accounts/${id}/clone`,accountIdentityOptionsV3(a,{method:'POST',body:JSON.stringify({name,port})})))
      clonedID=Number(result.value?.id||0)
      if(!clonedID){
       const created=await readCreatedAccountV3(before,body)
@@ -493,12 +504,12 @@ async function resetTrafficV3(id){
  if(!await XportOperation.ask({title:'确认重置'+target,
    detail:'账号「'+a.name+'」的'+scope+'将清零；'+retained+'保留。',
    confirmText:'确认清零',danger:true}))return
- const found=rows=>rows.find(x=>Number(x.id)===id)
+ const found=rows=>rows.find(x=>Number(x.id)===id&&sameAccountIdentityV3(a,x))
  const cleared=cur=>Boolean(cur&&(monthly
   ?Number(cur.monthUpBytes)===0&&Number(cur.monthDownBytes)===0
   :Number(cur.upBytes||0)===0&&Number(cur.downBytes||0)===0))
  const recover=async()=>cleared(found((await api('/api/accounts')).accounts||[]))
- const write=()=>api(`/api/accounts/${id}/traffic/reset`,{method:'POST',body:'{}'})
+ const write=()=>api(`/api/accounts/${id}/traffic/reset`,accountIdentityOptionsV3(a,{method:'POST',body:'{}'}))
  try{
   await XportOperation.run({
    title:'正在重置'+target,detail:a.name,
@@ -525,20 +536,26 @@ async function refreshAccountsAfterDeleteV3(id){
   return false
 }
 async function deleteAccountV3(id){
-  const a=state.accounts.find(x=>x.id===id)
+  const a=state.accounts.find(x=>Number(x.id)===id)
+  if(!a)return toast('源账号已不存在，请刷新列表',true)
   if(!await XportOperation.ask({title:'确认删除账号',
     detail:'删除账号「'+(a?.name||id)+'」？\n对应 inbound 会从 Xray 配置移除，该账号的流量记录也会删除。',
     confirmText:'确认删除',danger:true}))return
   try{
    const outcome=await XportOperation.run({
     title:'正在删除账号',detail:a?.name||String(id),
-    perform:()=>mutationWithRecoveryV3(()=>api(`/api/accounts/${id}`,{method:'DELETE'}),async()=>{const d=await api('/api/accounts');return!(d.accounts||[]).some(x=>Number(x.id)===id)}),
+    perform:()=>mutationWithRecoveryV3(()=>api(`/api/accounts/${id}`,accountIdentityOptionsV3(a,{method:'DELETE'})),async()=>{const d=await api('/api/accounts');return!(d.accounts||[]).some(x=>Number(x.id)===id)}),
     verify:async()=>{if(!await refreshAccountsAfterDeleteV3(id))throw new Error('账号仍在列表中或列表暂时无法读取')}
    })
    toast(outcome?.xrayReady===false?'账号已删除；Xray 尚未确认恢复，请检查核心状态':'账号已删除',outcome?.xrayReady===false)
    void loadOverview(false,true).catch(()=>{})
    void loadOnlineConnectionsV3(false)
   }catch(e){
+   if(e?.status===412){
+    void XportOperation.refreshAccounts().catch(()=>{})
+    toast(e.message,true)
+    return
+   }
    // Never replay DELETE. Read the account list before declaring uncertainty.
    const absent=await refreshAccountsAfterDeleteV3(id)
    if(absent){

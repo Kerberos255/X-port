@@ -41,3 +41,13 @@ func TestVersionProbeURL(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreListenChecksXrayAPIOverride(t *testing.T) {
+	settings := map[string]string{"panel_listen": "127.0.0.1:11000", "xray_api_port": "10085"}
+	if _, err := RestoreListenWithAPIOverride(settings, nil, "", 11000); !errors.Is(err, ErrRestorePortConflict) {
+		t.Fatalf("running Xray API: %v", err)
+	}
+	if _, err := RestoreListenWithAPIOverride(settings, nil, ":11000", 11001); err != nil {
+		t.Fatalf("nonconflicting override: %v", err)
+	}
+}

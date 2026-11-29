@@ -186,13 +186,14 @@ async function readBackupsStrict(){
 async function createBackup(){
  try{
   const before=new Set((await readBackupsStrict()).map(item=>item.name))
-  let createdName=''
+  let createdName='',trafficFresh
   await XportOperation.run({
    title:'正在创建备份',detail:'保存系统快照并核对备份列表',
    perform:()=>applyConfirmedMutationV3(
     async()=>{
      const d=await api('/api/backups',{method:'POST',body:'{}'})
      createdName=String(d?.name||'')
+     trafficFresh=d?.trafficFresh
      return d
     },
     async()=>{
@@ -209,7 +210,9 @@ async function createBackup(){
     await loadBackups()
    }
   })
-  toast('备份已创建')
+  if(trafficFresh===false)toast('备份已创建，未采到实时流量；仅包含此前已记录的流量',true)
+  else if(trafficFresh!==true)toast('备份已创建，未能确认是否包含最新流量',true)
+  else toast('备份已创建')
  }catch(err){toast(err.message,true)}
 }
 async function restoreBackup(name){

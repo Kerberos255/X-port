@@ -67,6 +67,7 @@ See [terminal manager documentation](docs/terminal-manager.md) and the [latest r
 - Creating an account does **not** automatically open VPS firewall or cloud security-group ports.
 - Keep SSH/console recovery access before changing management or firewall rules. Different firewall managers cannot provide atomic cross-process changes.
 - Traffic collection reads cumulative local Xray counters. Other monitors must not reset them. The panel attempts a final collection before managed changes. Traffic not yet sampled when Xray unexpectedly exits cannot be recovered. If rolling back to an older panel that resets counters on read, restart Xray at the version switch to avoid double-counting.
+- With `xport serve --xray-api-port`, the settings page shows the port the panel uses to connect to Xray and leaves the saved preference unchanged. Starting the panel alone does not restart Xray or rewrite its existing configuration; make sure the running Xray uses the same port. Subsequent panel config regeneration and web restores use the override.
 - Backups contain sensitive account data and administrator password hashes; handle them securely. If an older archive lacks the raw Xray account configuration, X-port rejects it before restoring any data. Export a fresh archive after upgrading the original panel, or retain the original database for recovery.
 - For lawful personal use and small deployments, not multi-tenant or mission-critical hosting. Provided **as is** under [AGPL-3.0](LICENSE) without warranty.
 

@@ -79,7 +79,7 @@ function resetExistingAdvancedAfterTransportChangeV9(details,full){
  // rather than waiting for it to be manually collapsed and reopened.
  if(details.open){
   details.dataset.loaded='1'
-  void loadExpertV3(full.id,details)
+  void loadExpertV3(full.id,details,full)
  }
 }
 function renderNewAccountAdvancedV9(details){
@@ -227,7 +227,10 @@ function accountSaveMatchesV3(body,saved,id,{privateFields=false}={}){
 async function openAccountModalV3(a=null){
  let full=a||{}
  if(a?.id){
-  try{full=await api(`/api/accounts/${a.id}`)}catch(e){toast(e.message,true);return}
+  try{
+   full=await api(`/api/accounts/${a.id}`)
+   if(!sameAccountIdentityV3(a,full))throw accountIdentityChangedV3()
+  }catch(e){toast(e.message,true);return}
   try{const d=await api('/api/settings');full={...full,_portMin:d.portMin,_portMax:d.portMax}}catch{}
  }
  else{
@@ -239,7 +242,7 @@ async function openAccountModalV3(a=null){
  bindAccountQuotaV6($('#account-form'))
  refreshProtocolFields(full)
  const details=$('#account-advanced')
- if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details)}})
+ if(full.id)details?.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='1';void loadExpertV3(full.id,details,full)}})
  $('#protocol-select')?.addEventListener('change',()=>{const p=$('#protocol-select').value;full={...full,protocol:p,credential:'',username:'',password:'',serverPassword:'',method:'',privateKey:'',shortId:'',serverName:'',dest:'',host:'',path:'',serviceName:'',network:'tcp',security:(p==='vless'||p==='trojan')?'reality':'none',flow:''};refreshProtocolFields(full)})
  $('#account-form').addEventListener('change',e=>{
   if(e.target.name!=='method')return
@@ -275,10 +278,13 @@ async function openAccountModalV3(a=null){
   b.disabled=true;b.textContent='应用中…'
   let savedID=Number(full.id||0)
   const expertMatches=async id=>!expertData||expertConfigMatchesV3(
-   expertData,await api(`/api/accounts/${id}/expert`),{creating:!full.id})
-  const readMatches=async id=>accountSaveMatchesV3(
-   {...body,port:body.port||Number(full.port||0)},await api(`/api/accounts/${id}`),id,{privateFields:true}
-  )&&await expertMatches(id)
+   expertData,await api(`/api/accounts/${id}/expert`,accountIdentityOptionsV3(full)),{creating:!full.id})
+  const readMatches=async id=>{
+   const saved=await api(`/api/accounts/${id}`)
+   return sameAccountIdentityV3(full,saved)&&accountSaveMatchesV3(
+    {...body,port:body.port||Number(full.port||0)},saved,id,{privateFields:true}
+   )&&await expertMatches(id)
+  }
   try{
    // Snapshot the authoritative IDs before the write. A stale rendered list
    // cannot distinguish an existing port conflict from a newly created row.
@@ -292,7 +298,7 @@ async function openAccountModalV3(a=null){
     detail:(body.name||'账号')+' · '+(body.port||'自动端口')+' / '+String(p).toUpperCase(),
     perform:async()=>{
      const result=full.id
-      ?await mutationWithRecoveryV3(()=>accountWriteAfterMaintenanceV3(()=>api(`/api/accounts/${full.id}`,{method:'PUT',body:JSON.stringify(body)})),()=>readMatches(full.id))
+      ?await mutationWithRecoveryV3(()=>accountWriteAfterMaintenanceV3(()=>api(`/api/accounts/${full.id}`,accountIdentityOptionsV3(full,{method:'PUT',body:JSON.stringify(body)}))),()=>readMatches(full.id))
       :await createAccountWithRecoveryV3(body,before,undefined,created=>readMatches(created.id))
      savedID=Number(full.id||result.value?.id||0)
      if(!savedID){
@@ -305,7 +311,7 @@ async function openAccountModalV3(a=null){
     verify:async()=>{
      const rows=await XportOperation.refreshAccounts()
      const saved=rows.find(x=>Number(x.id)===savedID)
-     if(!accountSaveMatchesV3(body,saved,savedID)||!await expertMatches(savedID))
+     if(!sameAccountIdentityV3(full,saved)||!accountSaveMatchesV3(body,saved,savedID)||!await expertMatches(savedID))
       throw uncertainMutationV3('账号配置与提交内容不一致')
     }
    })
@@ -316,7 +322,8 @@ async function openAccountModalV3(a=null){
    toast(delayed?action+'；Xray 尚未确认恢复，请检查核心状态':action,delayed)
   }catch(err){
    const uncertain=Boolean(err.applied||err.uncertain)
-   if(!uncertain){f.dataset.submitting='0';b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
+   if(err?.status===412){b.textContent='账号已变更，请重新打开'}
+   else if(!uncertain){f.dataset.submitting='0';b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
    toast(err.message,true)
   }
  }
