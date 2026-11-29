@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify real REALITY traffic reaches X-port's quota, monthly and lifetime counters."""
 import contextlib
+import gzip
 import http.cookiejar
 import json
 import pathlib
@@ -175,7 +176,17 @@ def verify(root, stack):
     history = api(path)
     assert history["months"][0]["down"] == after["monthDownBytes"], history
 
+    # Create a manual archive immediately after real traffic; it must collect
+    # counters since the reset instead of relying on the background poll.
+    transfer()
     backup = api("backups", {})
+    assert backup["trafficFresh"] is True, backup
+    with browser.open(f"http://{HOST}:{panel_port}/api/backups/{backup['name']}/download", timeout=5) as result:
+        archived = json.loads(gzip.decompress(result.read()))["snapshot"]
+    backed_up, = archived["accounts"]
+    assert backed_up["allTimeBytes"] >= after["allTimeBytes"] + len(PAYLOAD), backed_up
+    archived_month, = archived["monthlyTraffic"]
+    assert archived_month["down"] >= after["monthDownBytes"] + len(PAYLOAD), archived_month
     # The global-config apply and the API port change must both settle bytes
     # while they can still query the old core's socket.
     transfer()
@@ -183,7 +194,7 @@ def verify(root, stack):
     assert api("xray/config", {"config": revised_base}, "PUT")["config"]["dns"] == revised_base["dns"]
 
     pre_port_change, = api("accounts")["accounts"]
-    assert pre_port_change["allTimeBytes"] >= after["allTimeBytes"] + len(PAYLOAD), pre_port_change
+    assert pre_port_change["allTimeBytes"] >= backed_up["allTimeBytes"] + len(PAYLOAD), pre_port_change
     transfer()
 
     # Move StatsService to a second loopback port without restarting X-port.
@@ -216,7 +227,7 @@ def verify(root, stack):
     assert api("backups/" + backup["name"] + "/restore", {})["loginRequired"]
     login()
     restored, = api("accounts")["accounts"]
-    assert restored["allTimeBytes"] == after["allTimeBytes"], restored
+    assert restored["allTimeBytes"] == backed_up["allTimeBytes"], restored
     assert api("settings")["xrayApiPort"] == api_port
     rendered = json.loads(config.read_text())
     stats_inbound, = (entry for entry in rendered["inbounds"] if entry["tag"] == "api")

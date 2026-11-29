@@ -32,6 +32,7 @@ type RuntimeOptions struct {
 	PanelListen   string
 	PanelTLS      bool
 	PanelListenOverride string
+	XrayAPIPortOverride int
 	Manager      *xray.Manager
 }
 
@@ -42,6 +43,8 @@ func (s *Server) WithRuntime(opts RuntimeOptions) *Server {
 	s.panelListen = opts.PanelListen
 	s.panelTLS = opts.PanelTLS
 	s.panelListenOverride = opts.PanelListenOverride
+	s.xrayAPIPortOverride = opts.XrayAPIPortOverride
+	if s.accounts != nil { s.accounts.WithAPIPortOverride(opts.XrayAPIPortOverride) }
 	s.manager = opts.Manager
 	if opts.Manager != nil {
 		s.xrayStatus = sysinfo.NewCoreStatus(opts.Manager.BinaryPath, opts.XrayService, opts.Manager.StatsServer)
@@ -57,12 +60,12 @@ func (s *Server) resetTraffic(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account id")
 		return
 	}
-	if err := s.accounts.ResetTrafficContext(r.Context(), id); err != nil {
+	if err := s.accounts.ResetTrafficContext(r.Context(), id, r.Header.Get(accountIdentityHeader)); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, service.ErrAccountRollbackUnconfirmed) || errors.Is(err, service.ErrTrafficSettlement) {
 			status = http.StatusBadGateway
 		}
-		writeError(w, status, err.Error())
+		writeAccountMutationError(w, err, status)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -147,7 +150,7 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "backup directory is not configured")
 		return
 	}
-	snapshot, err := s.store.Snapshot()
+	snapshot, trafficFresh, err := s.accounts.SnapshotForBackup(r.Context())
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -157,7 +160,10 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 201, info)
+	writeJSON(w, 201, struct {
+		backup.Info
+		TrafficFresh bool `json:"trafficFresh"`
+	}{Info: info, TrafficFresh: trafficFresh})
 }
 func (s *Server) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	dir := s.backupDir()
@@ -209,7 +215,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, 500, "cannot verify pending firewall changes"); return }
 	if pending { writeError(w, 409, "confirm or restore pending firewall changes before restoring a backup"); return }
 
-	addr, err := panelpath.RestoreListen(snapshot.Settings, snapshot.Accounts, s.panelListenOverride)
+	addr, err := panelpath.RestoreListenWithAPIOverride(snapshot.Settings, snapshot.Accounts, s.panelListenOverride, s.xrayAPIPortOverride)
 	if err != nil {
 		status := 400
 		if errors.Is(err, panelpath.ErrRestorePortConflict) { status = 409 }
@@ -269,6 +275,7 @@ type settingsView struct {
 	PanelDomain        string `json:"panelDomain"`
 	PanelTLS           bool   `json:"panelTLS"`
 	XrayAPIPort        int    `json:"xrayApiPort"`
+	XrayAPIPortOverridden bool `json:"xrayApiPortOverridden"`
 	PortMin            int    `json:"portMin"`
 	PortMax            int    `json:"portMax"`
 	DefaultRealitySNI  string `json:"defaultRealitySni"`
@@ -282,6 +289,8 @@ type settingsInput struct {
 	PanelKeyFile       string `json:"panelKeyFile"`
 	PanelDomain        string `json:"panelDomain"`
 	XrayAPIPort        int    `json:"xrayApiPort"`
+	// Accept the read-only GET field for read/modify/write API clients.
+	XrayAPIPortOverridden bool `json:"xrayApiPortOverridden"`
 	PortMin            int    `json:"portMin"`
 	PortMax            int    `json:"portMax"`
 	DefaultRealitySNI  string `json:"defaultRealitySni"`
@@ -299,7 +308,12 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	cert := settingString(s.store, "panel_cert_file", "")
 	key := settingString(s.store, "panel_key_file", "")
-	writeJSON(w, 200, settingsView{PanelListen: settingString(s.store, "panel_listen", "127.0.0.1:8080"), PanelBasePath: panelpath.Normalize(settingString(s.store, "panel_base_path", "/")), PanelCertFile: cert, PanelKeyFile: key, PanelDomain: settingString(s.store, "panel_domain", ""), PanelTLS: cert != "" && key != "", XrayAPIPort: settingIntServer(s.store, "xray_api_port", 10085), PortMin: settingIntServer(s.store, "port_min", 20000), PortMax: settingIntServer(s.store, "port_max", 60000), DefaultRealitySNI: settingString(s.store, "default_reality_sni", ""), DefaultRealityDest: settingString(s.store, "default_reality_dest", ""), AdminUsername: username})
+	writeJSON(w, 200, settingsView{PanelListen: settingString(s.store, "panel_listen", "127.0.0.1:8080"), PanelBasePath: panelpath.Normalize(settingString(s.store, "panel_base_path", "/")), PanelCertFile: cert, PanelKeyFile: key, PanelDomain: settingString(s.store, "panel_domain", ""), PanelTLS: cert != "" && key != "", XrayAPIPort: s.effectiveXrayAPIPort(), XrayAPIPortOverridden: s.xrayAPIPortOverride != 0, PortMin: settingIntServer(s.store, "port_min", 20000), PortMax: settingIntServer(s.store, "port_max", 60000), DefaultRealitySNI: settingString(s.store, "default_reality_sni", ""), DefaultRealityDest: settingString(s.store, "default_reality_dest", ""), AdminUsername: username})
+}
+
+func (s *Server) effectiveXrayAPIPort() int {
+	if s.xrayAPIPortOverride != 0 { return s.xrayAPIPortOverride }
+	return settingIntServer(s.store, "xray_api_port", defaults.XrayAPIPort)
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -343,6 +357,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	if s.xrayAPIPortOverride != 0 && in.XrayAPIPort != 0 && in.XrayAPIPort != s.xrayAPIPortOverride {
+		writeError(w, 409, "Xray API port is read-only while --xray-api-port is set")
+		return
+	}
+	if s.xrayAPIPortOverride != 0 { in.XrayAPIPort = s.xrayAPIPortOverride }
 	if in.XrayAPIPort < 1 || in.XrayAPIPort > 65535 {
 		writeError(w, 400, "invalid Xray API port")
 		return
@@ -356,8 +375,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if effectivePanel == "" {
 		effectivePanel = oldPanel
 	}
-	oldAPI := settingIntServer(s.store, "xray_api_port", 10085)
-	if (in.PanelListen != effectivePanel || in.XrayAPIPort != oldAPI) && panelPort == in.XrayAPIPort {
+	oldAPI := s.effectiveXrayAPIPort()
+	configuredAPI := settingIntServer(s.store, "xray_api_port", defaults.XrayAPIPort)
+	if ((in.PanelListen != effectivePanel || in.XrayAPIPort != oldAPI) && panelPort == in.XrayAPIPort) ||
+		(s.xrayAPIPortOverride != 0 && in.PanelListen != oldPanel && panelPort == configuredAPI) {
 		writeError(w, 409, "panel listen port conflicts with the Xray API port")
 		return
 	}
@@ -399,7 +420,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	values := map[string]string{"panel_listen": in.PanelListen, "panel_base_path": in.PanelBasePath, "panel_cert_file": in.PanelCertFile, "panel_key_file": in.PanelKeyFile, "panel_domain": in.PanelDomain, "xray_api_port": strconv.Itoa(in.XrayAPIPort), "port_min": strconv.Itoa(in.PortMin), "port_max": strconv.Itoa(in.PortMax), "default_reality_sni": strings.TrimSpace(in.DefaultRealitySNI), "default_reality_dest": strings.TrimSpace(in.DefaultRealityDest)}
+	values := map[string]string{"panel_listen": in.PanelListen, "panel_base_path": in.PanelBasePath, "panel_cert_file": in.PanelCertFile, "panel_key_file": in.PanelKeyFile, "panel_domain": in.PanelDomain, "port_min": strconv.Itoa(in.PortMin), "port_max": strconv.Itoa(in.PortMax), "default_reality_sni": strings.TrimSpace(in.DefaultRealitySNI), "default_reality_dest": strings.TrimSpace(in.DefaultRealityDest)}
+	if s.xrayAPIPortOverride == 0 { values["xray_api_port"] = strconv.Itoa(in.XrayAPIPort) }
 	oldUsername := ""
 	if adminChanging {
 		s.credentialsMu.Lock()

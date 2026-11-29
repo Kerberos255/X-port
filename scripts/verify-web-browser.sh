@@ -441,7 +441,7 @@ cat > "$TMP/__mock.js" <<'JS'
     }
     if (path === '/api/backups' && method === 'POST') {
       globalThis.__mockBackupCalls++
-      const entry={name:'browser-backup-'+globalThis.__mockBackupCalls+'.json.gz',createdAt:Date.now(),size:1024}
+      const entry={name:'browser-backup-'+globalThis.__mockBackupCalls+'.json.gz',createdAt:Date.now(),size:1024,trafficFresh:true}
       globalThis.__mockBackups.push(entry)
       return json(entry,201)
     }
