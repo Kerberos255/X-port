@@ -15,6 +15,9 @@ cleanup() {
   fi
   sudo systemctl stop "$UNIT.service" >/dev/null 2>&1 || true
   sudo systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
+  sudo rm -f -- "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT-upgrade-recovery.service" "/etc/systemd/system/$UNIT.service.d/90-xport-upgrade-recovery.conf"
+  sudo rmdir -- "/etc/systemd/system/$UNIT.service.d" 2>/dev/null || true
+  sudo systemctl daemon-reload
   git worktree remove --force "$TMP/old-src" >/dev/null 2>&1 || true
   sudo rm -rf -- "$TMP"
 }
@@ -49,11 +52,21 @@ printf '%s\n' "$XPORT_UPGRADE_TEST_PASSWORD" | sudo "$TMP/live/xport" init \
   --data "$TMP/data" --admin-user ci-admin --listen "127.0.0.1:$PORT"
 
 echo "[upgrade] Start the old binary with old AF_NETLINK-restricted systemd sandbox"
-sudo systemd-run --quiet --unit="$UNIT" --property=Type=exec \
-  --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
-  --property="ReadWritePaths=$TMP/data" \
-  --property="RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" \
-  "$TMP/live/xport" serve --data "$TMP/data" --listen "127.0.0.1:$PORT"
+# A real installation has a persistent main unit; a transient unit is
+# garbage-collected when stopped and cannot test the subsequent cold start.
+cat <<UNITFILE | sudo tee "/etc/systemd/system/$UNIT.service" >/dev/null
+[Unit]
+Description=X-port isolated upgrade acceptance test
+[Service]
+Type=exec
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$TMP/data
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ExecStart=$TMP/live/xport serve --data $TMP/data --listen 127.0.0.1:$PORT
+UNITFILE
+sudo systemctl daemon-reload
+sudo systemctl start "$UNIT.service"
 health(){
   curl -fsS --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null 2>&1
 }
@@ -65,6 +78,7 @@ health || { echo "old Web service failed startup" >&2; sudo systemctl status "$U
 [[ "$(sudo systemctl show "$UNIT.service" -p RestrictAddressFamilies --value)" != *AF_NETLINK* ]] || exit 1
 
 status="$TMP/update.result"
+probe_url="http://127.0.0.1:$PORT/api/xport/version"
 outcome() { sudo sed -n '2p' "$status" 2>/dev/null; }
 wait_outcome() {
   local expected="$1"
@@ -77,7 +91,7 @@ wait_outcome() {
 }
 echo "[upgrade] Interrupt after supervisor scheduling, before the activation commit"
 interrupted=0
-sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" interrupt || interrupted=$?
+sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" interrupt "$probe_url" || interrupted=$?
 [[ "$interrupted" == 42 ]]
 wait_outcome rolled_back
 [[ "$("$TMP/live/xport" version)" == 0.2.8 ]]
@@ -85,7 +99,7 @@ health
 [[ ! -e "$TMP/live/xport.previous" ]]
 
 echo "[upgrade] Stage verified candidate and schedule real external systemd restart"
-sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" arm
+sudo "$TMP/upgrade-harness" 0.2.8 0.2.9 "$TMP/live/xport" "$TMP/candidate" "$UNIT.service" "$status" arm "$probe_url"
 updated=0
 for _ in $(seq 1 80); do
   if [[ "$("$TMP/live/xport" version)" == 0.2.9 ]] && health && sudo systemctl is-active --quiet "$UNIT.service"; then
@@ -123,7 +137,7 @@ if [ "$1" = version ]; then echo 0.2.10; exit 0; fi
 exit 13
 SH
 chmod 755 "$TMP/invalid-candidate"
-sudo "$TMP/upgrade-harness" 0.2.9 0.2.10 "$TMP/live/xport" "$TMP/invalid-candidate" "$UNIT.service" "$status" arm
+sudo "$TMP/upgrade-harness" 0.2.9 0.2.10 "$TMP/live/xport" "$TMP/invalid-candidate" "$UNIT.service" "$status" arm "$probe_url"
 wait_outcome rolled_back
 rolled_back=0
 for _ in $(seq 1 90); do
@@ -143,7 +157,7 @@ if [ "\$1" = version ]; then echo 0.2.11; exit 0; fi
 exec "$TMP/candidate" "\$@"
 SH
 chmod 755 "$TMP/interrupted-candidate"
-sudo "$TMP/upgrade-harness" 0.2.9 0.2.11 "$TMP/live/xport" "$TMP/interrupted-candidate" "$UNIT.service" "$status" arm
+sudo "$TMP/upgrade-harness" 0.2.9 0.2.11 "$TMP/live/xport" "$TMP/interrupted-candidate" "$UNIT.service" "$status" arm "$probe_url"
 supervisor=""
 for _ in $(seq 1 50); do
   if [[ "$("$TMP/live/xport" version)" == 0.2.11 ]]; then
@@ -165,3 +179,39 @@ wait_outcome rolled_back
 [[ "$("$TMP/live/xport" version)" == 0.2.9 ]]
 health
 echo "[upgrade] Interrupted supervisor re-entered and recovered the known previous binary"
+
+echo "[upgrade] A running process with no HTTP service must fail readiness"
+cat > "$TMP/no-http-candidate" <<'SH'
+#!/bin/sh
+if [ "$1" = version ]; then echo 0.2.12; exit 0; fi
+exec sleep 120
+SH
+chmod 755 "$TMP/no-http-candidate"
+sudo "$TMP/upgrade-harness" 0.2.9 0.2.12 "$TMP/live/xport" "$TMP/no-http-candidate" "$UNIT.service" "$status" arm "$probe_url"
+wait_outcome rolled_back
+[[ "$("$TMP/live/xport" version)" == 0.2.9 ]]
+health
+echo "[upgrade] A live PID without HTTP was rolled back"
+
+echo "[upgrade] Replay a closed-over activation journal from an earlier boot"
+sudo systemctl stop "$UNIT.service"
+stage="$(sudo mktemp -d "$TMP/live/.xport-stage-XXXXXXXX")"
+sudo ln "$TMP/live/xport" "$stage/expected"
+sudo cp "$TMP/no-http-candidate" "$stage/activated-binary"
+sudo ln "$stage/activated-binary" "$TMP/live/reboot-candidate"
+sudo mv -fT "$TMP/live/reboot-candidate" "$TMP/live/xport"
+printf '%s' old-boot | sudo tee "$stage/boot-id" >/dev/null
+printf '%s' "$TMP/live/xport" | sudo tee "$stage/target-path" >/dev/null
+printf '%s' "$status" | sudo tee "$stage/result-path" >/dev/null
+printf '%s' test-boot-replay | sudo tee "$stage/result-operation" >/dev/null
+sudo touch "$stage/activating"
+sudo systemctl start "$UNIT.service"
+[[ "$("$TMP/live/xport" version)" == 0.2.9 && "$(outcome)" == rolled_back ]]
+[[ "$(sudo sed -n '1p' "$status")" == test-boot-replay ]]
+[[ ! -e "$stage" ]]
+for _ in $(seq 1 80); do
+  if health; then break; fi
+  sleep .25
+done
+health
+echo "[upgrade] Real systemd starts the boot-recovered executable (simulated prior boot identifier)"

@@ -19,6 +19,8 @@ import (
 	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/buildinfo"
 	"github.com/Kerberos255/X-port/internal/ops"
+	"github.com/Kerberos255/X-port/internal/defaults"
+	"github.com/Kerberos255/X-port/internal/panelpath"
 	"github.com/Kerberos255/X-port/internal/selfupdate"
 )
 
@@ -196,6 +198,17 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 	if !s.acquireMaintenance(w) { return }
 	defer s.maintenanceMu.Unlock()
 	if s.panelService == "" { writeError(w, 503, "panel service is not configured"); return }
+	listen := s.panelListenOverride
+	if listen == "" { listen = settingString(s.store, "panel_listen", defaults.PanelListen) }
+	tls := strings.TrimSpace(settingString(s.store, "panel_cert_file", "")) != ""
+	probe, err := panelpath.VersionProbeURL(listen, tls)
+	if err != nil { writeError(w, 409, "cannot determine local panel readiness URL"); return }
+	if s.panelListen != "" {
+		if running, err := panelpath.VersionProbeURL(s.panelListen, s.panelTLS); err != nil || running != probe {
+			writeError(w, 409, "restart the panel to apply pending listener or TLS settings before updating")
+			return
+		}
+	}
 	var req struct { OperationID string `json:"operationId"` }
 	if r.ContentLength != 0 && decodeJSON(w, r, &req) != nil { return }
 	if req.OperationID == "" { req.OperationID = newPanelUpdateID() }
@@ -225,7 +238,7 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "cannot record pending X-port update: "+err.Error()); return
 		}
 	}
-	scheduleErr := ops.SchedulePanelActivation(s.panelService, prepared.Binary, prepared.Candidate, time.Second, statusPath, req.OperationID)
+	scheduleErr := ops.SchedulePanelActivation(s.panelService, prepared.Binary, prepared.Candidate, time.Second, statusPath, req.OperationID, probe)
 	if scheduleErr == nil { scheduleErr = prepared.Arm() }
 	if scheduleErr != nil {
 		if statusPath != "" {

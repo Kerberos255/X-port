@@ -43,3 +43,26 @@ func TestStaticEntryDisablesCacheWithoutDisablingAssetCaching(t *testing.T) {
   })
  }
 }
+
+func TestAPINoStoreOnBasePathAlias(t *testing.T) {
+ st,err:=store.Open(filepath.Join(t.TempDir(),"cache.db"))
+ if err!=nil{t.Fatal(err)}
+ defer st.Close()
+ if err:=st.SetSetting("panel_base_path","/fixture/");err!=nil{t.Fatal(err)}
+ s:=New(st,nil,nil,nil)
+ token,err:=s.sessions.Create("fixture")
+ if err!=nil{t.Fatal(err)}
+ for _,path:=range []string{"/api/health","/fixture/api/health"}{
+  for _,auth:=range []bool{false,true}{
+   req:=httptest.NewRequest(http.MethodGet,"http://panel"+path,nil)
+   if auth {req.AddCookie(&http.Cookie{Name:"xport_session",Value:token})}
+   rr:=httptest.NewRecorder()
+   s.Handler().ServeHTTP(rr,req)
+   want:=http.StatusUnauthorized
+   if auth{want=http.StatusOK}
+   if rr.Code!=want||!strings.Contains(rr.Header().Get("Cache-Control"),"no-store"){
+    t.Fatalf("%s status %d headers %v",path,rr.Code,rr.Header())
+   }
+  }
+ }
+}

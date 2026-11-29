@@ -21,8 +21,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 8 {
-		fatal("usage: harness CURRENT TARGET LIVE_BINARY CANDIDATE SERVICE STATUS MODE")
+	if len(os.Args) != 9 {
+		fatal("usage: harness CURRENT TARGET LIVE_BINARY CANDIDATE SERVICE STATUS MODE PROBE_URL")
 	}
 	current, target, live, candidate, service := os.Args[1], os.Args[2], os.Args[3], os.Args[4], os.Args[5]
 	data, err := os.ReadFile(candidate)
@@ -70,7 +70,7 @@ func main() {
 		pending.Discard()
 		fatal(err.Error())
 	}
-	if err := ops.SchedulePanelActivation(service, live, pending.Candidate, time.Second, status, operation); err != nil {
+	if err := ops.SchedulePanelActivation(service, live, pending.Candidate, time.Second, status, operation, os.Args[8]); err != nil {
 		pending.Discard()
 		fatal("schedule activation failed: " + err.Error())
 	}

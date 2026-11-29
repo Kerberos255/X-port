@@ -133,6 +133,22 @@ func (s *Store) CountAccounts(ctx context.Context) (total, enabled int, err erro
 	return
 }
 
+type AccountPort struct{ID int64; Port int}
+
+// AccountPorts is the narrow projection used by the online-counter poll.
+func (s *Store) AccountPorts(ctx context.Context) ([]AccountPort,error) {
+ rows,err:=s.db.QueryContext(ctx,`SELECT id,port FROM accounts`)
+ if err!=nil {return nil,err}
+ defer rows.Close()
+ out:=make([]AccountPort,0)
+ for rows.Next(){
+  var a AccountPort
+  if err:=rows.Scan(&a.ID,&a.Port);err!=nil{return nil,err}
+  out=append(out,a)
+ }
+ return out,rows.Err()
+}
+
 func scanAccounts(rows *sql.Rows, err error) ([]model.Account, error) {
 	if err != nil {
 		return nil, err

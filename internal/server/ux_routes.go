@@ -45,7 +45,7 @@ func (s *Server) setAccountEnabled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) accountOnlineConnections(w http.ResponseWriter, r *http.Request) {
-	views, err := s.accounts.List()
+	views, err := s.store.AccountPorts(r.Context())
 	if err != nil {
 		writeError(w, 500, "database error")
 		return
@@ -54,7 +54,8 @@ func (s *Server) accountOnlineConnections(w http.ResponseWriter, r *http.Request
 	for _, v := range views {
 		ports[v.Port] = struct{}{}
 	}
-	activity := sysinfo.EstablishedTCPActivityByLocalPort(ports)
+	activity := make(map[int]sysinfo.TCPActivity)
+ if len(ports)>0 { activity = sysinfo.EstablishedTCPActivityByLocalPort(ports) }
 	connections := make(map[string]int, len(views))
 	peers := make(map[string]int, len(views))
 	for _, v := range views {
