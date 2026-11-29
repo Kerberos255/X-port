@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -254,14 +255,29 @@ func SchedulePanelActivation(service, binary, candidate string, delay time.Durat
 	unit := "xport-self-update-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	// The shell program is constant; service/binary/backup are positional arguments,
-	// never interpolated into shell source, and are validated above.
-	// With a transient unit, systemd expands dollar expressions before /bin/sh
-	// sees them. Escape the entire argument vector, including positional paths.
-	args := []string{"--quiet", "--unit", unit, "--description=X-port verified update", "--on-active=" + delay.String(), "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=2min", "--property=Restart=on-failure", "--property=RestartSec=2s", "--property=RestartPreventExitStatus=3", "--property=StartLimitIntervalSec=10min", "--property=StartLimitBurst=4", "/bin/sh", "-c"}
-	for _, arg := range []string{verifiedBinaryRestartScript(), "xport-self-update", service, binary, backup, statusPath, operation, candidate, probe, panelRecoveryUnit(service)} {
-		args = append(args, strings.ReplaceAll(arg, "$", "$$"))
+
+	// systemd serializes transient ExecStart on daemon-reload. Keep the
+	// multiline shell and its quoted positional arguments in the durable stage;
+	// the transient unit only carries the path of the worker.
+	worker := filepath.Join(parent, "activate")
+	if strings.ContainsRune(worker, '$') {
+		return errors.New("update staging path must not contain dollar signs")
 	}
+	var script strings.Builder
+	script.WriteString("set --")
+	for _, arg := range []string{service, binary, backup, statusPath, operation, candidate, probe, panelRecoveryUnit(service)} {
+		script.WriteString(" '" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'")
+	}
+	script.WriteString("\n")
+	script.WriteString(verifiedBinaryRestartScript())
+	if err := os.WriteFile(worker, []byte(script.String()), 0600); err != nil {
+		return fmt.Errorf("stage panel activation worker: %w", err)
+	}
+	args := []string{"--quiet", "--unit", unit, "--description=X-port verified update", "--on-active=" + delay.String(),
+		"--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=2min",
+		"--property=Restart=on-failure", "--property=RestartSec=2s",
+		"--property=RestartPreventExitStatus=3", "--property=StartLimitIntervalSec=10min",
+		"--property=StartLimitBurst=4", "/bin/sh", worker}
 	out, err := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
 	if ctx.Err() != nil {
 		return ctx.Err()
