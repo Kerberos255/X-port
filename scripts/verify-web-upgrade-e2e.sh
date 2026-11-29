@@ -15,7 +15,7 @@ cleanup() {
   fi
   sudo systemctl stop "$UNIT.service" >/dev/null 2>&1 || true
   sudo systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
-  sudo rm -f -- "/etc/systemd/system/$UNIT-upgrade-recovery.service" "/etc/systemd/system/$UNIT.service.d/90-xport-upgrade-recovery.conf"
+  sudo rm -f -- "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT-upgrade-recovery.service" "/etc/systemd/system/$UNIT.service.d/90-xport-upgrade-recovery.conf"
   sudo rmdir -- "/etc/systemd/system/$UNIT.service.d" 2>/dev/null || true
   sudo systemctl daemon-reload
   git worktree remove --force "$TMP/old-src" >/dev/null 2>&1 || true
@@ -52,11 +52,21 @@ printf '%s\n' "$XPORT_UPGRADE_TEST_PASSWORD" | sudo "$TMP/live/xport" init \
   --data "$TMP/data" --admin-user ci-admin --listen "127.0.0.1:$PORT"
 
 echo "[upgrade] Start the old binary with old AF_NETLINK-restricted systemd sandbox"
-sudo systemd-run --quiet --unit="$UNIT" --property=Type=exec \
-  --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
-  --property="ReadWritePaths=$TMP/data" \
-  --property="RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" \
-  "$TMP/live/xport" serve --data "$TMP/data" --listen "127.0.0.1:$PORT"
+# A real installation has a persistent main unit; a transient unit is
+# garbage-collected when stopped and cannot test the subsequent cold start.
+cat <<UNITFILE | sudo tee "/etc/systemd/system/$UNIT.service" >/dev/null
+[Unit]
+Description=X-port isolated upgrade acceptance test
+[Service]
+Type=exec
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$TMP/data
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ExecStart=$TMP/live/xport serve --data $TMP/data --listen 127.0.0.1:$PORT
+UNITFILE
+sudo systemctl daemon-reload
+sudo systemctl start "$UNIT.service"
 health(){
   curl -fsS --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null 2>&1
 }
@@ -197,6 +207,7 @@ printf '%s' test-boot-replay | sudo tee "$stage/result-operation" >/dev/null
 sudo touch "$stage/activating"
 sudo systemctl start "$UNIT.service"
 [[ "$("$TMP/live/xport" version)" == 0.2.9 && "$(outcome)" == rolled_back ]]
+[[ "$(sudo sed -n '1p' "$status")" == test-boot-replay ]]
 [[ ! -e "$stage" ]]
 for _ in $(seq 1 80); do
   if health; then break; fi
