@@ -47,6 +47,7 @@ type Server struct {
 	xrayService    string
 	panelService   string
 	panelListen    string
+	panelTLS       bool
 	panelListenOverride string
 	instanceID     string
 	manager        *xray.Manager
@@ -176,7 +177,7 @@ func (s *Server) Handler() http.Handler {
 			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
 		})
 	}
-	handler := http.Handler(mux)
+	handler := noStoreAPI(mux)
 	if basePath, ok, err := s.store.Setting("panel_base_path"); err == nil && ok {
 		handler = MountBasePath(handler, basePath)
 	}
@@ -686,13 +687,21 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			w.Header().Set("Cache-Control", "no-store, max-age=0")
-			w.Header().Set("Pragma", "no-cache")
-		}
 		if s.requestScheme(r) == "https" {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Apply after Base Path rewriting so every alias of an API is protected,
+// while static assets retain normal caching.
+func noStoreAPI(next http.Handler) http.Handler {
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if strings.HasPrefix(r.URL.Path, "/api/") {
+   w.Header().Set("Cache-Control", "no-store, max-age=0")
+   w.Header().Set("Pragma", "no-cache")
+  }
+  next.ServeHTTP(w,r)
+ })
 }

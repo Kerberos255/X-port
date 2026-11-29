@@ -29,6 +29,7 @@ type RuntimeOptions struct {
 	XrayService  string
 	PanelService string
 	PanelListen   string
+	PanelTLS      bool
 	PanelListenOverride string
 	Manager      *xray.Manager
 }
@@ -38,6 +39,7 @@ func (s *Server) WithRuntime(opts RuntimeOptions) *Server {
 	s.xrayService = opts.XrayService
 	s.panelService = opts.PanelService
 	s.panelListen = opts.PanelListen
+	s.panelTLS = opts.PanelTLS
 	s.panelListenOverride = opts.PanelListenOverride
 	s.manager = opts.Manager
 	return s
@@ -203,26 +205,12 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, 500, "cannot verify pending firewall changes"); return }
 	if pending { writeError(w, 409, "confirm or restore pending firewall changes before restoring a backup"); return }
 
-	addr := strings.TrimSpace(snapshot.Settings["panel_listen"])
-	if addr == "" { addr = defaults.PanelListen }
-	addr, _, err = panelpath.ParseListen(addr)
-	if err != nil { writeError(w, 400, err.Error()); return }
-	if s.panelListenOverride != "" { addr = s.panelListenOverride }
-	addr, port, err := panelpath.ParseListen(addr)
-	if err != nil { writeError(w, 400, err.Error()); return }
-	if err := panelpath.ValidateTLS(strings.TrimSpace(snapshot.Settings["panel_cert_file"]), strings.TrimSpace(snapshot.Settings["panel_key_file"])); err != nil {
-		writeError(w, 400, err.Error()); return
-	}
-	apiPort := defaults.XrayAPIPort
-	if value := strings.TrimSpace(snapshot.Settings["xray_api_port"]); value != "" {
-		apiPort, err = strconv.Atoi(value)
-		if err != nil || apiPort < 1 || apiPort > 65535 { writeError(w, 400, "invalid Xray API port"); return }
-	}
-	if port == apiPort { writeError(w, 409, "panel listen port conflicts with the Xray API port"); return }
-	for _, account := range snapshot.Accounts {
-		if account.Port == port {
-			writeError(w, 409, fmt.Sprintf("panel listen port conflicts with account %q", account.Name)); return
-		}
+	addr, err := panelpath.RestoreListen(snapshot.Settings, snapshot.Accounts, s.panelListenOverride)
+	if err != nil {
+		status := 400
+		if errors.Is(err, panelpath.ErrRestorePortConflict) { status = 409 }
+		writeError(w, status, err.Error())
+		return
 	}
 	probe, err := s.probePanelListen(r.Context(), addr)
 	if err != nil { writeError(w, 409, err.Error()); return }

@@ -562,12 +562,21 @@ func updateXportCLI() error {
 	defer c()
 	state := unitState(managerPanelUnit)
 	if state == "active" {
+		st, err := store.Open(dbPath(managerDataDir))
+		if err != nil { return err }
+		defer st.Close()
+		pending, err := st.HasPendingFirewallChanges()
+		if err != nil { return err }
+		if pending { return errors.New("请先确认或撤销待确认的防火墙操作，再更新面板") }
+		listen := stringSetting(st, "panel_listen", defaults.PanelListen)
+		probe, err := panelpath.VersionProbeURL(listen, strings.TrimSpace(stringSetting(st, "panel_cert_file", "")) != "")
+		if err != nil { return err }
 		info, prepared, err := u.Prepare(ctx)
 		if err != nil { return err }
 		if prepared == nil { fmt.Printf("X-port 已是最新版本：%s\n", info.Current); return nil }
 		armed := false
 		defer func() { if !armed { prepared.Discard() } }()
-		if err := ops.SchedulePanelActivation(managerPanelUnit, prepared.Binary, prepared.Candidate, time.Second, "", ""); err != nil { return err }
+		if err := ops.SchedulePanelActivation(managerPanelUnit, prepared.Binary, prepared.Candidate, time.Second, "", "", probe); err != nil { return err }
 		if err := prepared.Arm(); err != nil { return err }
 		armed = true
 		fmt.Printf("已安排 X-port %s 更新与服务验证重启。\n", info.Current)
@@ -582,8 +591,7 @@ func updateXportCLI() error {
 		fmt.Printf("X-port 已是最新版本：%s\n", info.Current)
 		return nil
 	}
-	_ = os.Remove(previous)
-	fmt.Printf("X-port 已更新到 %s。\n", info.Current)
+	fmt.Printf("X-port 已更新到 %s；旧程序保留在 %s，尚未验证服务启动。\n", info.Current, previous)
 	return nil
 }
 
@@ -667,6 +675,23 @@ func restoreSnapshotCLI(st *store.Store, dir, name string) error {
 	if err := validateSnapshotPanelSettings(target.Settings); err != nil {
 		return err
 	}
+	addr, err := panelpath.RestoreListen(target.Settings, target.Accounts, "")
+	if err != nil { return err }
+	running := stringSetting(st, "panel_listen", defaults.PanelListen)
+	current, _, _ := panelpath.ParseListen(running)
+	if addr != current || unitState(managerPanelUnit) != "active" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		probe, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		if err != nil { return fmt.Errorf("恢复后的面板无法监听 %s: %w", addr, err) }
+		// Release before the service restart, not before the database commit.
+		defer func() { if probe != nil { _ = probe.Close() } }()
+		return restoreSnapshotWithCLIProbe(st, dir, target, func() { _ = probe.Close(); probe = nil })
+	}
+	return restoreSnapshotWithCLIProbe(st, dir, target, func(){})
+}
+
+func restoreSnapshotWithCLIProbe(st *store.Store, dir string, target store.Snapshot, release func()) error {
 	pending, err := st.HasPendingFirewallChanges()
 	if err != nil { return err }
 	if pending { return errors.New("请先确认或撤销待确认的防火墙操作，再恢复备份") }
@@ -711,6 +736,7 @@ func restoreSnapshotCLI(st *store.Store, dir, name string) error {
 		}
 		return fmt.Errorf("恢复数据库失败，Xray 已回滚: %w", err)
 	}
+	release()
 	if err := serviceAction("restart", managerPanelUnit); err != nil {
 		dbErr := st.ReplaceSnapshot(old)
 		xrayErr := oldMgr.Apply(old.Accounts)
@@ -900,6 +926,7 @@ func uninstallXport() error {
 		return nil
 	}
 	_ = runCommand("systemctl", "disable", "--now", managerPanelUnit, managerXrayUnit)
+	for _, path := range ops.PanelRecoveryFiles(managerPanelUnit, managerBinary) { _ = os.Remove(path) }
 	_ = os.Remove("/etc/systemd/system/xport.service")
 	_ = os.Remove("/etc/systemd/system/xport-xray.service")
 	_ = os.RemoveAll("/usr/local/x-port")

@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Kerberos255/X-port/internal/releaseversion"
 )
 
 const (
@@ -72,10 +74,12 @@ func (u *Updater) Check(ctx context.Context) (UpdateInfo, ReleaseAsset, error) {
 	}
 	current := binaryVersion(u.BinaryPath)
 	latest := strings.TrimPrefix(rel.Tag, "v")
+	available, err := releaseversion.NewerStable(current, latest)
+	if err != nil { return UpdateInfo{}, ReleaseAsset{}, err }
 	return UpdateInfo{
 		Current:     current,
 		Latest:      latest,
-		Available:   current == "" || normalizeVersion(current) != normalizeVersion(latest),
+		Available:   available,
 		Prerelease:  rel.Prerelease,
 		PublishedAt: rel.PublishedAt,
 		Asset:       asset.Name,

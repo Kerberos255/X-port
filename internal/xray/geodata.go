@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Kerberos255/X-port/internal/releaseversion"
 )
 
 type GeodataInfo struct {
@@ -29,7 +31,9 @@ func (u *Updater) CheckGeodata(ctx context.Context) (GeodataInfo, ReleaseAsset, 
 	if b, err := os.ReadFile(u.geodataMarker()); err == nil {
 		current = strings.TrimSpace(string(b))
 	}
-	return GeodataInfo{Current: current, Latest: latest, Available: current != latest, Asset: asset.Name}, asset, nil
+	available, err := releaseversion.NewerStable(current, latest)
+	if err != nil { return GeodataInfo{}, ReleaseAsset{}, err }
+	return GeodataInfo{Current: current, Latest: latest, Available: available, Asset: asset.Name}, asset, nil
 }
 
 func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {

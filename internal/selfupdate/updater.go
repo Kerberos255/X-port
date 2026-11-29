@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Kerberos255/X-port/internal/releaseversion"
 )
 
 const defaultRepo = "Kerberos255/X-port"
@@ -56,9 +58,11 @@ func (u *Updater) Check(ctx context.Context) (Info, Asset, error) {
 	if err != nil { return Info{}, Asset{}, err }
 	current := normalize(u.CurrentVersion)
 	latest := normalize(rel.Tag)
+	available, err := releaseversion.NewerStable(current, latest)
+	if err != nil { return Info{}, Asset{}, err }
 	mode := "public"
 	if strings.TrimSpace(u.Token) != "" { mode = "token" }
-	return Info{Current: current, Latest: latest, Available: current != latest, Asset: asset.Name, AuthMode: mode}, asset, nil
+	return Info{Current: current, Latest: latest, Available: available, Asset: asset.Name, AuthMode: mode}, asset, nil
 }
 
 // PreparedUpdate is private staging beside the executable, on the same filesystem.
