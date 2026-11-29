@@ -99,13 +99,24 @@ async function run(){
  await test('backup create confirms exact returned name',async()=>{
   const rows=[{name:'old'}]
   const p=page(async(path,opt)=>{
-   if(path==='/api/backups'&&opt?.method==='POST'){rows.push({name:'created'});return {name:'created'}}
+   if(path==='/api/backups'&&opt?.method==='POST'){rows.push({name:'created'});return {name:'created',trafficFresh:true}}
    if(path==='/api/backups')return {backups:rows}
    throw Error('unexpected '+path)
   })
   await p.call('createBackup()')
   assert.equal(writes(p,'POST'),1)
   assert(p.messages.some(m=>m.msg==='备份已创建'))
+ })
+ await test('backup create without live counters gives the last-recorded warning',async()=>{
+  let saved=false
+  const p=page(async(path,opt)=>{
+   if(path==='/api/backups'&&opt?.method==='POST'){saved=true;return {name:'created',trafficFresh:false}}
+   if(path==='/api/backups')return {backups:saved?[{name:'created'}]:[]}
+   throw Error('unexpected '+path)
+  })
+  await p.call('createBackup()')
+  assert.equal(writes(p,'POST'),1)
+  assert(p.messages.some(m=>m.bad&&m.msg==='备份已创建，未采到实时流量；仅包含此前已记录的流量'))
  })
  await test('backup create HTTP 201 but missing entry is not success',async()=>{
   const p=page(async(path,opt)=>{
@@ -127,7 +138,7 @@ async function run(){
   })
   await p.call('createBackup()')
   assert.equal(writes(p,'POST'),1)
-  assert(p.messages.some(m=>m.msg==='备份已创建'))
+  assert(p.messages.some(m=>m.bad&&m.msg==='备份已创建，未能确认是否包含最新流量'))
  })
  await test('backup delete confirms target absence',async()=>{
   let rows=[{name:'remove'},{name:'keep'}]

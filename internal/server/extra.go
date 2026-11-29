@@ -4,6 +4,7 @@ import (
 	"log"
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,11 +100,29 @@ func (s *Server) updateGeodata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, info)
 }
 
+const (
+	backupUploadTimeout       = 2 * time.Minute
+	backupUploadResponseGrace = 15 * time.Second
+)
+
 func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
+	// Keep the start-of-request maintenance gate without holding it while
+	// reading a slow body. Recheck the gate immediately before publishing.
 	if !s.acquireMaintenance(w) {
 		return
 	}
-	defer s.maintenanceMu.Unlock()
+	s.maintenanceMu.Unlock()
+	const sizeMessage = "backup exceeds 64 MiB limit"
+	if r.ContentLength > backup.MaxArchiveBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, sizeMessage)
+		return
+	}
+	if !s.backupImportMu.TryLock() {
+		writeError(w, http.StatusConflict, "another backup import is in progress; retry after it finishes")
+		return
+	}
+	defer s.backupImportMu.Unlock()
+
 	dir := s.backupDir()
 	if dir == "" {
 		writeError(w, 503, "backup directory is not configured")
@@ -120,13 +139,29 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	n, copyErr := io.Copy(f, http.MaxBytesReader(w, r.Body, backup.MaxArchiveBytes+1))
-	if n > backup.MaxArchiveBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "backup exceeds 64 MiB limit")
+
+	// Extend only this authenticated handler's body deadline. The response
+	// needs time after the final byte or a timeout cannot be reported.
+	controller := http.NewResponseController(w)
+	readDeadline := time.Now().Add(backupUploadTimeout)
+	if err := controller.SetWriteDeadline(readDeadline.Add(backupUploadResponseGrace)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeError(w, 500, "could not prepare backup upload")
 		return
 	}
-	if copyErr != nil {
-		writeError(w, 400, copyErr.Error())
+	if err := controller.SetReadDeadline(readDeadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeError(w, 500, "could not prepare backup upload")
+		return
+	}
+	if _, err := io.Copy(f, http.MaxBytesReader(w, r.Body, backup.MaxArchiveBytes)); err != nil {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			writeError(w, http.StatusRequestEntityTooLarge, sizeMessage)
+		case errors.Is(err, os.ErrDeadlineExceeded) || os.IsTimeout(err):
+			writeError(w, http.StatusRequestTimeout, "backup upload timed out; retry on a faster or more stable connection")
+		default:
+			writeError(w, http.StatusBadRequest, "could not read backup upload; retry with the original backup file")
+		}
 		return
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -144,6 +179,17 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := f.Close(); err != nil {
 		writeError(w, 500, err.Error())
+		return
+	}
+	if r.Context().Err() != nil || !s.acquireMaintenance(w) {
+		return
+	}
+	defer s.maintenanceMu.Unlock()
+	// A restore or credential update could revoke sessions while the body
+	// was being staged. Do not publish using an old session.
+	cookie, err := r.Cookie("xport_session")
+	if err != nil || !s.sessions.Valid(cookie.Value) {
+		writeError(w, http.StatusUnauthorized, "session expired during backup upload; sign in and retry")
 		return
 	}
 	name := "xport-import-" + time.Now().Format("20060102-150405.000") + ".json.gz"

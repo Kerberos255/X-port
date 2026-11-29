@@ -18,6 +18,7 @@ import (
 type Accounts struct {
 	store   *store.Store
 	applier xray.Applier
+	apiPortOverride int
 	mu      sync.Mutex
 	trafficPollMu sync.Mutex
 	trafficEpoch uint64
@@ -28,6 +29,9 @@ type Accounts struct {
 func NewAccounts(st *store.Store, applier xray.Applier) *Accounts {
 	return &Accounts{store: st, applier: applier}
 }
+
+// WithAPIPortOverride pins the process runtime port before the service starts.
+func (s *Accounts) WithAPIPortOverride(port int) { s.apiPortOverride = port }
 
 // WithTrafficReader configures the local collector before the service starts.
 func (s *Accounts) WithTrafficReader(read func(context.Context) (xray.TrafficSnapshot, error)) *Accounts {
@@ -98,7 +102,10 @@ func (s *Accounts) CreateWithExpert(in accountcfg.Input, expert *ExpertConfig) (
 			return accountcfg.View{}, err
 		}
 	}
-	a.ID = nextAvailableAccountID(old)
+	a.ID, err = s.store.ReserveAccountID()
+	if err != nil {
+		return accountcfg.View{}, err
+	}
 	initializeMonthlyCycle(&a, false)
 	next := append(copyAccounts(old), a)
 	if err := s.applyAccountChange(old, next); err != nil {
@@ -115,7 +122,7 @@ func (s *Accounts) Update(id int64, in accountcfg.Input) (accountcfg.View, error
 	return s.UpdateWithExpert(id, in, nil)
 }
 
-func (s *Accounts) UpdateWithExpert(id int64, in accountcfg.Input, expert *ExpertConfig) (accountcfg.View, error) {
+func (s *Accounts) UpdateWithExpert(id int64, in accountcfg.Input, expert *ExpertConfig, expected ...string) (accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -123,9 +130,9 @@ func (s *Accounts) UpdateWithExpert(id int64, in accountcfg.Input, expert *Exper
 	if err != nil {
 		return accountcfg.View{}, err
 	}
-	idx := indexID(old, id)
-	if idx < 0 {
-		return accountcfg.View{}, errors.New("account not found")
+	idx, err := accountMutationIndex(old, id, expected)
+	if err != nil {
+		return accountcfg.View{}, err
 	}
 	normalizeEditorInput(&in)
 	if in.Port == 0 {
@@ -171,31 +178,31 @@ func (s *Accounts) UpdateWithExpert(id int64, in accountcfg.Input, expert *Exper
 	return editorView(saved)
 }
 
-func (s *Accounts) Delete(id int64) error {
+func (s *Accounts) Delete(id int64, expected ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, err := s.store.Accounts()
 	if err != nil {
 		return err
 	}
-	idx := indexID(old, id)
-	if idx < 0 {
-		return errors.New("account not found")
+	idx, err := accountMutationIndex(old, id, expected)
+	if err != nil {
+		return err
 	}
 	next := append(copyAccounts(old[:idx]), old[idx+1:]...)
 	return s.applyAccountChange(old, next)
 }
 
-func (s *Accounts) Clone(id int64, name string, port int) (accountcfg.View, error) {
+func (s *Accounts) Clone(id int64, name string, port int, expected ...string) (accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, err := s.store.Accounts()
 	if err != nil {
 		return accountcfg.View{}, err
 	}
-	idx := indexID(old, id)
-	if idx < 0 {
-		return accountcfg.View{}, errors.New("account not found")
+	idx, err := accountMutationIndex(old, id, expected)
+	if err != nil {
+		return accountcfg.View{}, err
 	}
 	if port == 0 {
 		port, _, _, err = s.automaticPort(old)
@@ -212,7 +219,10 @@ func (s *Accounts) Clone(id int64, name string, port int) (accountcfg.View, erro
 	if err != nil {
 		return accountcfg.View{}, err
 	}
-	a.ID = nextAvailableAccountID(old)
+	a.ID, err = s.store.ReserveAccountID()
+	if err != nil {
+		return accountcfg.View{}, err
+	}
 	initializeMonthlyCycle(&a, true)
 	next := append(copyAccounts(old), a)
 	if err := s.applyAccountChange(old, next); err != nil {
@@ -260,13 +270,17 @@ func (s *Accounts) applyAndPersist(old, next []model.Account, resetQuotaID int64
 }
 
 func (s *Accounts) raw(id int64) (model.Account, error) {
+	return s.rawExpected(id, nil)
+}
+
+func (s *Accounts) rawExpected(id int64, expected []string) (model.Account, error) {
 	a, err := s.store.Accounts()
 	if err != nil {
 		return model.Account{}, err
 	}
-	idx := indexID(a, id)
-	if idx < 0 {
-		return model.Account{}, errors.New("account not found")
+	idx, err := accountMutationIndex(a, id, expected)
+	if err != nil {
+		return model.Account{}, err
 	}
 	return a[idx], nil
 }
@@ -297,20 +311,6 @@ func indexID(a []model.Account, id int64) int {
 		}
 	}
 	return -1
-}
-
-func nextAvailableAccountID(a []model.Account) int64 {
-	used := make(map[int64]struct{}, len(a))
-	for _, v := range a {
-		if v.ID > 0 {
-			used[v.ID] = struct{}{}
-		}
-	}
-	for id := int64(1); ; id++ {
-		if _, exists := used[id]; !exists {
-			return id
-		}
-	}
 }
 
 func uniquePort(a []model.Account, port int, exceptID int64) error {

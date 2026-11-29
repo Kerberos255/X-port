@@ -82,6 +82,12 @@ func (s *Accounts) ensureAccountPortFree(port int) error {
 	if err != nil {
 		return err
 	}
+	if s.apiPortOverride != 0 {
+		_, _, configuredAPI := s.portDefaults()
+		if port == s.apiPortOverride || port == configuredAPI {
+			return fmt.Errorf("port %d is reserved for the Xray API", port)
+		}
+	}
 	if panelPort != 0 && port == panelPort {
 		return fmt.Errorf("port %d is reserved for the configured panel address", port)
 	}
@@ -94,7 +100,7 @@ func (s *Accounts) automaticPort(accounts []model.Account) (port, minPort, maxPo
 	if err != nil {
 		return 0, minPort, maxPort, err
 	}
-	port = nextFreePortFrom(accounts, minPort, maxPort, apiPort, randomPortStart(minPort, maxPort), panelPort)
+	port = nextFreePortFrom(accounts, minPort, maxPort, apiPort, randomPortStart(minPort, maxPort), panelPort, s.apiPortOverride)
 	if port == 0 {
 		return 0, minPort, maxPort, fmt.Errorf("no automatic port available in %d-%d", minPort, maxPort)
 	}

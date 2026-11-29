@@ -50,10 +50,12 @@ type Server struct {
 	panelListen    string
 	panelTLS       bool
 	panelListenOverride string
+	xrayAPIPortOverride int
 	instanceID     string
 	manager        *xray.Manager
 	firewallMu     sync.Mutex
 	maintenanceMu  sync.Mutex
+	backupImportMu sync.Mutex // bounds concurrent uploads and validation without blocking maintenance
 	panelHandoffUntil time.Time
 	trustedProxies []netip.Prefix
 }
@@ -388,9 +390,9 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(w, r, &request) != nil {
 		return
 	}
-	v, e := s.accounts.UpdateWithExpert(id, request.Input, request.Expert)
+	v, e := s.accounts.UpdateWithExpert(id, request.Input, request.Expert, r.Header.Get(accountIdentityHeader))
 	if e != nil {
-		writeError(w, 400, e.Error())
+		writeAccountMutationError(w, e, http.StatusBadRequest)
 		return
 	}
 	// Allow follow-up requests once the committed save is visible.
@@ -406,8 +408,8 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account id")
 		return
 	}
-	if e = s.accounts.Delete(id); e != nil {
-		writeError(w, 400, e.Error())
+	if e = s.accounts.Delete(id, r.Header.Get(accountIdentityHeader)); e != nil {
+		writeAccountMutationError(w, e, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -427,9 +429,9 @@ func (s *Server) cloneAccount(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(w, r, &req) != nil {
 		return
 	}
-	v, e := s.accounts.Clone(id, req.Name, req.Port)
+	v, e := s.accounts.Clone(id, req.Name, req.Port, r.Header.Get(accountIdentityHeader))
 	if e != nil {
-		writeError(w, 400, e.Error())
+		writeAccountMutationError(w, e, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, 201, v)

@@ -59,12 +59,12 @@ func TestCRUDAndClone(t *testing.T) {
 	if e = s.Delete(c.ID); e != nil {
 		t.Fatal(e)
 	}
-	reused, e := s.Create(accountcfg.Input{Name: "C", Enabled: true, Port: 21003, ServerName: "c.example"})
+	fresh, e := s.Create(accountcfg.Input{Name: "C", Enabled: true, Port: 21003, ServerName: "c.example"})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if reused.ID != c.ID {
-		t.Fatalf("reused id = %d, want deleted id %d", reused.ID, c.ID)
+	if fresh.ID <= c.ID {
+		t.Fatalf("fresh id = %d, want greater than deleted id %d", fresh.ID, c.ID)
 	}
 	list, e := s.List()
 	if e != nil || len(list) != 2 || list[0].Name != "A2" || list[1].Name != "C" {
@@ -72,7 +72,7 @@ func TestCRUDAndClone(t *testing.T) {
 	}
 }
 
-func TestCloneReusesLowestIDGap(t *testing.T) {
+func TestCloneDoesNotReuseIDGap(t *testing.T) {
 	st, e := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
 	if e != nil {
 		t.Fatal(e)
@@ -90,8 +90,8 @@ func TestCloneReusesLowestIDGap(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if clone.ID != b.ID {
-		t.Fatalf("clone id = %d, want lowest gap %d", clone.ID, b.ID)
+	if clone.ID != 4 {
+		t.Fatalf("clone id = %d, want 4 (preserving gap at %d)", clone.ID, b.ID)
 	}
 }
 

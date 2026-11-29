@@ -36,9 +36,9 @@ func (s *Server) setAccountEnabled(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(w, r, &req) != nil {
 		return
 	}
-	view, err := s.accounts.SetEnabled(id, req.Enabled)
+	view, err := s.accounts.SetEnabled(id, req.Enabled, r.Header.Get(accountIdentityHeader))
 	if err != nil {
-		writeError(w, 400, err.Error())
+		writeAccountMutationError(w, err, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, 200, view)
@@ -82,9 +82,9 @@ func (s *Server) getAccountExpert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account id")
 		return
 	}
-	view, err := s.accounts.Expert(id)
+	view, err := s.accounts.Expert(id, r.Header.Get(accountIdentityHeader))
 	if err != nil {
-		writeError(w, 400, err.Error())
+		writeAccountMutationError(w, err, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, 200, view)
@@ -107,9 +107,9 @@ func (s *Server) updateAccountExpert(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(w, r, &req) != nil {
 		return
 	}
-	view, err := s.accounts.UpdateExpert(id, req)
+	view, err := s.accounts.UpdateExpert(id, req, r.Header.Get(accountIdentityHeader))
 	if err != nil {
-		writeError(w, 400, err.Error())
+		writeAccountMutationError(w, err, http.StatusBadRequest)
 		return
 	}
 	s.maintenanceMu.Unlock()
