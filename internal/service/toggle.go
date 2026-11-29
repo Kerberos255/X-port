@@ -11,7 +11,7 @@ import (
 // SetEnabled toggles an account without rebuilding its protocol/settings JSON.
 // This is safe for migrated accounts whose advanced Xray configuration is not
 // representable by the built-in editor.
-func (s *Accounts) SetEnabled(id int64, enabled bool) (accountcfg.View, error) {
+func (s *Accounts) SetEnabled(id int64, enabled bool, expected ...string) (accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -19,12 +19,12 @@ func (s *Accounts) SetEnabled(id int64, enabled bool) (accountcfg.View, error) {
 	if err != nil {
 		return accountcfg.View{}, err
 	}
-	idx := indexID(current, id)
-	if idx < 0 {
-		return accountcfg.View{}, errors.New("account not found")
+	idx, err := accountMutationIndex(current, id, expected)
+	if err != nil {
+		return accountcfg.View{}, err
 	}
 	if current[idx].Enabled == enabled {
-		return accountcfg.PublicView(current[idx]), nil
+		return editorPublicView(current[idx]), nil
 	}
 
 	next := copyAccounts(current)
@@ -48,5 +48,5 @@ func (s *Accounts) SetEnabled(id int64, enabled bool) (accountcfg.View, error) {
 	if err := s.persistRuntimeState(current, next, true, 0); err != nil {
 		return accountcfg.View{}, err
 	}
-	return accountcfg.PublicView(*a), nil
+	return editorPublicView(*a), nil
 }

@@ -66,29 +66,35 @@ func (s *Accounts) persistTrafficSample(now time.Time, sample xray.TrafficSnapsh
 // settleTrafficLocked books use up to the operation boundary without applying
 // account policy mid-operation. Callers hold the account lock.
 func (s *Accounts) settleTrafficLocked(ctx context.Context) error {
+	_, err := s.sampleTrafficLocked(ctx)
+	if errors.Is(err, xray.ErrStatsListenerAbsent) {
+		return nil // A stopped core has no live counters left to settle.
+	}
+	return err
+}
+
+// sampleTrafficLocked distinguishes a saved live sample from an unconfigured
+// reader; callers decide whether an absent stats listener is actionable.
+func (s *Accounts) sampleTrafficLocked(ctx context.Context) (bool, error) {
 	s.trafficEpoch++
 	if s.readTraffic == nil {
-		return nil
+		return false, nil
 	}
 	// A separate CLI collector may have already committed a newer ticket.
-	// Resample before restarting instead of silently accepting an old result.
 	for attempt := 0; attempt < 2; attempt++ {
 		ticket, err := s.store.StartTrafficSample(ctx)
 		if err != nil {
-			return fmt.Errorf("reserve Xray traffic sample: %w", err)
+			return false, fmt.Errorf("reserve Xray traffic sample: %w", err)
 		}
 		sample, err := s.readTraffic(ctx)
-		if errors.Is(err, xray.ErrStatsListenerAbsent) {
-			return nil // A stopped core has no live counters left to settle.
-		}
 		if err != nil {
-			return fmt.Errorf("could not settle live Xray traffic: %w", err)
+			return false, fmt.Errorf("could not settle live Xray traffic: %w", err)
 		}
 		if err := s.persistTrafficSample(time.Now(), sample, ticket); !errors.Is(err, store.ErrStaleTrafficSample) {
-			return err
+			return err == nil, err
 		}
 	}
-	return store.ErrStaleTrafficSample
+	return false, store.ErrStaleTrafficSample
 }
 
 // SetTrafficPolicyGuard configures the maintenance gate before polling starts.
@@ -163,17 +169,17 @@ func (s *Accounts) ResetTraffic(id int64) error {
 	return s.ResetTrafficContext(context.Background(), id)
 }
 
-func (s *Accounts) ResetTrafficContext(ctx context.Context, id int64) error {
+func (s *Accounts) ResetTrafficContext(ctx context.Context, id int64, expected ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.raw(id); err != nil {
+	if _, err := s.rawExpected(id, expected); err != nil {
 		return err
 	}
 	if err := s.settleTrafficLocked(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrTrafficSettlement, err)
 	}
 	current, err := s.store.Accounts(); if err != nil { return err }
-	idx := indexID(current,id); if idx < 0 { return errors.New("account not found") }
+	idx, err := accountMutationIndex(current, id, expected); if err != nil { return err }
 	if current[idx].QuotaBytes == 0 {
 		return s.store.ResetMonthDisplay(id, time.Now().Format("2006-01"))
 	}
@@ -225,7 +231,7 @@ func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkp
 	if err := store.ValidateBackupAdmins(snapshot.Admins); err != nil {
 		return err
 	}
-	port, base, err := snapshotRuntimeConfig(snapshot)
+	port, base, err := snapshotRuntimeConfig(snapshot, s.apiPortOverride)
 	if err != nil {
 		return err
 	}
@@ -236,7 +242,7 @@ func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkp
 	}
 	configApplier, supportsRuntimeConfig := s.applier.(runtimeConfigApplier)
 	if !supportsRuntimeConfig {
-		oldPort, oldBase, err := snapshotRuntimeConfig(old)
+		oldPort, oldBase, err := snapshotRuntimeConfig(old, s.apiPortOverride)
 		if err != nil {
 			return err
 		}
@@ -281,7 +287,7 @@ func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkp
 		errors.Join(errs...))
 }
 
-func snapshotRuntimeConfig(snapshot store.Snapshot) (int, string, error) {
+func snapshotRuntimeConfig(snapshot store.Snapshot, apiOverride int) (int, string, error) {
 	port := defaults.XrayAPIPort
 	if raw := strings.TrimSpace(snapshot.Settings["xray_api_port"]); raw != "" {
 		var err error
@@ -291,7 +297,7 @@ func snapshotRuntimeConfig(snapshot store.Snapshot) (int, string, error) {
 		}
 	}
 	for _, a := range snapshot.Accounts {
-		if a.Port == port {
+		if a.Port == port || (apiOverride != 0 && a.Port == apiOverride) {
 			return 0, "", fmt.Errorf("Xray API port conflicts with backup account %q", a.Name)
 		}
 	}
@@ -299,6 +305,7 @@ func snapshotRuntimeConfig(snapshot store.Snapshot) (int, string, error) {
 	if _, err := xray.EditableGlobalConfig(base); err != nil {
 		return 0, "", fmt.Errorf("invalid global Xray configuration in backup: %w", err)
 	}
+	if apiOverride != 0 { port = apiOverride }
 	return port, strings.TrimSpace(base), nil
 }
 

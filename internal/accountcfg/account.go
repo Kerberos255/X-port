@@ -46,6 +46,7 @@ type Input struct {
 
 type View struct {
 	ID                int64  `json:"id"`
+	Identity          string `json:"identity,omitempty"`
 	Name              string `json:"name"`
 	Enabled           bool   `json:"enabled"`
 	DisabledReason    string `json:"disabledReason,omitempty"`

@@ -32,6 +32,8 @@ async function loadSettingsV6({networkOnly=false}={}){
    const el=f.elements.namedItem(k);if(el)el.value=v??''
   }
   f.elements.namedItem('panelListen').value=listen.port
+  f.elements.namedItem('xrayApiPort').readOnly=Boolean(d.xrayApiPortOverridden)
+  $('#xray-api-port-override').hidden=!d.xrayApiPortOverridden
   f.dataset.ready='1'
   f.querySelector('button[type="submit"]').disabled=false
   if(!networkOnly){

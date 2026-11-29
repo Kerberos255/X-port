@@ -56,15 +56,19 @@ func serve(args []string)error{
 	fs:=flag.NewFlagSet("serve",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");listen:=fs.String("listen","","listen address override; defaults to stored panel setting");xrayBin:=fs.String("xray-binary","/usr/local/x-port/bin/xray","Xray binary");xrayConfig:=fs.String("xray-config","/etc/x-port/xray/config.json","Xray config");xrayService:=fs.String("xray-service","xport-xray.service","systemd service");apiPortFlag:=fs.Int("xray-api-port",0,"local Xray API port override");if err:=fs.Parse(args);err!=nil{return err}
 	st,err:=openData(*data);if err!=nil{return err};defer st.Close()
 	listenAddr:=strings.TrimSpace(*listen);if listenAddr==""{listenAddr=stringSetting(st,"panel_listen","")};if listenAddr==""{listenAddr=defaults.PanelListen}
-	listenAddr, _, err = panelpath.ParseListen(listenAddr)
+	var panelPort int
+	listenAddr, panelPort, err = panelpath.ParseListen(listenAddr)
 	if err != nil {
 		return fmt.Errorf("invalid panel listen: %w", err)
 	}
 	apiPort:=*apiPortFlag;if apiPort==0{apiPort=intSetting(st,"xray_api_port",defaults.XrayAPIPort)};if apiPort<1||apiPort>65535{return fmt.Errorf("invalid Xray API port %d",apiPort)}
+	if *apiPortFlag != 0 && apiPort == panelPort {
+		return errors.New("panel listen port conflicts with the Xray API port")
+	}
 	baseConfig:=stringSetting(st,"xray_global_config","")
 	certFile:=strings.TrimSpace(stringSetting(st,"panel_cert_file",""));keyFile:=strings.TrimSpace(stringSetting(st,"panel_key_file",""));if (certFile=="")!=(keyFile==""){return errors.New("panel_cert_file and panel_key_file must be configured together")}
 	basePath:=panelpath.Normalize(stringSetting(st,"panel_base_path",defaults.PanelBasePath))
-	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",PanelListen:listenAddr,PanelTLS:certFile!="",PanelListenOverride:strings.TrimSpace(*listen),Manager:manager})
+	static,err:=webui.FS();if err!=nil{return err};manager:=&xray.Manager{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService,APIPort:apiPort,BaseConfigJSON:baseConfig};accounts:=service.NewAccounts(st,manager);updater:=&xray.Updater{BinaryPath:*xrayBin,ConfigPath:*xrayConfig,Service:*xrayService};panel:=server.New(st,accounts,updater,static).WithRuntime(server.RuntimeOptions{DataDir:*data,XrayService:*xrayService,PanelService:"xport.service",PanelListen:listenAddr,PanelTLS:certFile!="",PanelListenOverride:strings.TrimSpace(*listen),XrayAPIPortOverride:*apiPortFlag,Manager:manager})
 	if recovered, err := updater.RecoverInterruptedMaintenance(); err != nil {
 		return fmt.Errorf("recover interrupted Xray maintenance: %w", err)
 	} else if recovered {

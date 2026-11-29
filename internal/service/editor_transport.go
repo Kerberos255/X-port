@@ -58,6 +58,7 @@ func editorMethodValue(value string) string {
 // silently rewritten as RAW when opened in the editor.
 func editorView(a model.Account) (accountcfg.View, error) {
 	v, err := accountcfg.ToView(a)
+	v.Identity = accountIdentity(a)
 	if err != nil {
 		return v, err
 	}

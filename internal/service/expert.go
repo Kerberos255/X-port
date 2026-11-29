@@ -59,15 +59,15 @@ type ExpertConfig struct {
 	SupportsXHTTP      bool `json:"supportsXhttp"`
 }
 
-func (s *Accounts) Expert(id int64) (ExpertConfig, error) {
-	a, err := s.raw(id)
+func (s *Accounts) Expert(id int64, expected ...string) (ExpertConfig, error) {
+	a, err := s.rawExpected(id, expected)
 	if err != nil {
 		return ExpertConfig{}, err
 	}
 	return expertView(a)
 }
 
-func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error) {
+func (s *Accounts) UpdateExpert(id int64, in ExpertConfig, expected ...string) (ExpertConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -75,9 +75,9 @@ func (s *Accounts) UpdateExpert(id int64, in ExpertConfig) (ExpertConfig, error)
 	if err != nil {
 		return ExpertConfig{}, err
 	}
-	idx := indexID(old, id)
-	if idx < 0 {
-		return ExpertConfig{}, errors.New("account not found")
+	idx, err := accountMutationIndex(old, id, expected)
+	if err != nil {
+		return ExpertConfig{}, err
 	}
 	next := copyAccounts(old)
 	if err := applyExpertInput(&next[idx], in); err != nil {
