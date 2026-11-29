@@ -44,6 +44,7 @@ type Server struct {
 	updater        *xray.Updater
 	static         fs.FS
 	dataDir        string
+	xrayStatus       *sysinfo.CoreStatus
 	xrayService    string
 	panelService   string
 	panelListen    string
@@ -305,7 +306,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"system": sysinfo.Snapshot(), "accounts": map[string]int{"total": total, "enabled": enabled}, "xportVersion": buildinfo.Current})
+	system := sysinfo.Snapshot()
+	if s.xrayStatus != nil {
+		system.XrayActive, system.XrayVersion = s.xrayStatus.Read(r.Context())
+	}
+	writeJSON(w, 200, map[string]any{"system": system, "accounts": map[string]int{"total": total, "enabled": enabled}, "xportVersion": buildinfo.Current})
 }
 func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	v, e := s.accounts.List()

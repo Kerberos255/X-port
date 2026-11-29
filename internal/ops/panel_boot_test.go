@@ -112,3 +112,88 @@ func TestPanelSupervisorDoesNotTreatActiveAsHTTPHealthy(t *testing.T) {
 		t.Fatalf("bad result %q %v", result, err)
 	}
 }
+
+func TestPanelBootStatusUnavailableDoesNotBlockStartup(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "xport")
+	stage := filepath.Join(dir, ".xport-stage-waiting")
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, bin, "unverified release")
+	if err := os.Link(bin, filepath.Join(stage, "activated-binary")); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, filepath.Join(stage, "expected"), "previous release")
+	status := filepath.Join(dir, "unavailable", "result")
+	for name, value := range map[string]string{
+		"boot-id": "different-boot", "target-path": bin, "activating": "",
+		"result-path": status, "result-operation": "fixture",
+	} {
+		if err := os.WriteFile(filepath.Join(stage, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() string {
+		t.Helper()
+		out, err := exec.Command("/bin/sh", "-c", panelBootRecoveryScript(), "recover", bin).CombinedOutput()
+		if err != nil {
+			t.Fatalf("recovery prerequisite failed: %v\n%s", err, out)
+		}
+		if b, _ := os.ReadFile(bin); string(b) != "previous release" {
+			t.Fatalf("wrong binary: %q", b)
+		}
+		return string(out)
+	}
+	for range 2 {
+		if !strings.Contains(run(), "could not write update outcome") {
+			t.Fatal("missing recovery warning")
+		}
+		if _, err := os.Stat(stage); err != nil {
+			t.Fatalf("journal not retained: %v", err)
+		}
+	}
+	if err := os.Mkdir(filepath.Dir(status), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if got, _ := os.ReadFile(status); string(got) != "fixture\nrolled_back\n" {
+		t.Fatalf("wrong recovered outcome: %q", got)
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatalf("journal was not cleaned up: %v", err)
+	}
+}
+
+func TestDeferredBootResultDoesNotOverwriteDifferentOperation(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "xport")
+	stage := filepath.Join(dir, ".xport-stage-older")
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, bin, "previous release")
+	if err := os.Link(bin, filepath.Join(stage, "expected")); err != nil {
+		t.Fatal(err)
+	}
+	status := filepath.Join(dir, "result")
+	writeExecutable(t, status, "new-operation\nupdated\n")
+	for name, value := range map[string]string{
+		"boot-id": "different-boot", "target-path": bin, "activating": "",
+		"result-path": status, "result-operation": "old-operation",
+	} {
+		if err := os.WriteFile(filepath.Join(stage, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command("/bin/sh", "-c", panelBootRecoveryScript(), "recover", bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("recovery prerequisite failed: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(status); string(got) != "new-operation\nupdated\n" {
+		t.Fatalf("newer outcome overwritten: %q", got)
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatalf("journal not cleaned up: %v", err)
+	}
+}

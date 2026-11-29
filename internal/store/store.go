@@ -73,6 +73,11 @@ CREATE TABLE IF NOT EXISTS admins (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS traffic_sample_order (
+ id INTEGER PRIMARY KEY CHECK (id=1),
+ started INTEGER NOT NULL,
+ accepted INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

@@ -1,6 +1,7 @@
 package store
 
 import (
+ "context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -68,7 +69,7 @@ func (s *Store) ResetMonthDisplay(accountID int64, month string) error {
 // RecordTraffic settles the new quota period before applying the first batch of
 // the month. Quota, lifetime and monthly accounting commit together.
 func (s *Store) RecordTraffic(deltas []TrafficDelta, now time.Time) error {
-	return s.recordTraffic(deltas, "", nil, now)
+	return s.recordTraffic(deltas, "", nil, now, 0)
 }
 
 type TrafficCounter struct {
@@ -83,16 +84,47 @@ func (s *Store) RecordTrafficSnapshot(generation string, counters []TrafficCount
 	if generation == "" {
 		return errors.New("missing Xray counter generation")
 	}
-	return s.recordTraffic(nil, generation, counters, now)
+	return s.RecordOrderedTrafficSnapshot(generation, counters, now, 0)
 }
 
-func (s *Store) recordTraffic(deltas []TrafficDelta, generation string, counters []TrafficCounter, now time.Time) error {
+// StartTrafficSample reserves a database-wide ordering ticket before sampling.
+// A CLI and the running panel may share this database after they read Xray.
+func (s *Store) StartTrafficSample(ctx context.Context) (int64, error) {
+	var ticket int64
+	err := s.db.QueryRowContext(ctx, `INSERT INTO traffic_sample_order(id,started,accepted) VALUES(1,1,0)
+		ON CONFLICT(id) DO UPDATE SET started=started+1 RETURNING started`).Scan(&ticket)
+	return ticket, err
+}
+
+var ErrStaleTrafficSample = errors.New("a newer Xray traffic sample has already been accepted")
+
+func (s *Store) RecordOrderedTrafficSnapshot(generation string, counters []TrafficCounter, now time.Time, ticket int64) error {
+	if generation == "" {
+		return errors.New("missing Xray counter generation")
+	}
+	return s.recordTraffic(nil, generation, counters, now, ticket)
+}
+
+func (s *Store) recordTraffic(deltas []TrafficDelta, generation string, counters []TrafficCounter, now time.Time, ticket int64) error {
 	month := now.Format("2006-01")
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if ticket > 0 {
+		res, err := tx.Exec(`UPDATE traffic_sample_order SET accepted=? WHERE id=1 AND accepted < ? AND started >= ?`, ticket, ticket, ticket)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrStaleTrafficSample
+		}
+	}
 	if _, err = tx.Exec(`UPDATE accounts SET up_bytes=CASE WHEN last_monthly_reset='' THEN up_bytes ELSE 0 END,
 		down_bytes=CASE WHEN last_monthly_reset='' THEN down_bytes ELSE 0 END, last_monthly_reset=?
 		WHERE quota_bytes > 0 AND monthly_reset=1 AND last_monthly_reset < ?`, month, month); err != nil {

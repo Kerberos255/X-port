@@ -525,6 +525,7 @@ func updateGeodataCLI() error {
 		return err
 	}
 	u := &xray.Updater{BinaryPath: managerXrayBinary, ConfigPath: managerXrayConfig, Service: managerXrayUnit}
+	configureCLITraffic(u, managerDataDir)
 	ctx, c := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer c()
 	info, err := u.UpdateGeodata(ctx)
@@ -562,20 +563,33 @@ func updateXportCLI() error {
 	defer c()
 	state := unitState(managerPanelUnit)
 	if state == "active" {
-		st, err := store.Open(dbPath(managerDataDir))
+		runtime, err := readRunningPanel(ctx, managerPanelUnit, u.BinaryPath)
+		if err != nil { return err }
+		if _, err := os.Stat(dbPath(runtime.data)); err != nil { return err }
+		st, err := store.Open(dbPath(runtime.data))
 		if err != nil { return err }
 		defer st.Close()
 		pending, err := st.HasPendingFirewallChanges()
 		if err != nil { return err }
 		if pending { return errors.New("请先确认或撤销待确认的防火墙操作，再更新面板") }
-		listen := stringSetting(st, "panel_listen", defaults.PanelListen)
-		probe, err := panelpath.VersionProbeURL(listen, strings.TrimSpace(stringSetting(st, "panel_cert_file", "")) != "")
+		probe, err := cliPanelProbe(runtime, st)
+		if err != nil { return err }
+		instance, err := checkLivePanel(ctx, probe, buildinfo.Current)
 		if err != nil { return err }
 		info, prepared, err := u.Prepare(ctx)
 		if err != nil { return err }
 		if prepared == nil { fmt.Printf("X-port 已是最新版本：%s\n", info.Current); return nil }
 		armed := false
 		defer func() { if !armed { prepared.Discard() } }()
+		after, err := readRunningPanel(ctx, managerPanelUnit, u.BinaryPath)
+		if err != nil || after != runtime { return errors.New("下载期间面板进程已变化，请重新检查后再更新") }
+		afterProbe, err := cliPanelProbe(runtime, st)
+		if err != nil || afterProbe != probe { return errors.New("下载期间监听设置已变化，未安排更新") }
+		afterInstance, err := checkLivePanel(ctx, probe, buildinfo.Current)
+		if err != nil || afterInstance != instance { return errors.New("下载期间面板监听状态已变化，未安排更新") }
+		pending, err = st.HasPendingFirewallChanges()
+		if err != nil { return err }
+		if pending { return errors.New("请先确认或撤销待确认的防火墙操作，再更新面板") }
 		if err := ops.SchedulePanelActivation(managerPanelUnit, prepared.Binary, prepared.Candidate, time.Second, "", "", probe); err != nil { return err }
 		if err := prepared.Arm(); err != nil { return err }
 		armed = true

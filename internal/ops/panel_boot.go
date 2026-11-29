@@ -68,11 +68,22 @@ for dir in "${bin%/*}"/.xport-stage-*; do
     if [ -s "$dir/result-path" ]; then
       status=$(cat -- "$dir/result-path")
       operation=$(cat -- "$dir/result-operation")
-      tmp=$(mktemp -- "$status.XXXXXX")
-      if ! printf '%s\n%s\n' "$operation" "$outcome" > "$tmp" ||
-         ! mv -fT -- "$tmp" "$status" || ! sync -f -- "$status"; then
-        rm -f -- "$tmp"
-        exit 1
+      # The executable is now safe. Keep the journal for another attempt, but
+      # never make a UI status-file error a prerequisite for starting it.
+      if ! (
+        # Do not overwrite the outcome of a newer operation when replaying an
+        # older journal whose status directory was unavailable.
+        if [ -f "$status" ] && IFS= read -r current < "$status" &&
+           [ -n "$current" ] && [ "$current" != "$operation" ]; then
+          exit 0
+        fi
+        tmp=$(mktemp -- "$status.XXXXXX") || exit 1
+        trap 'rm -f -- "$tmp"' 0
+        printf '%s\n%s\n' "$operation" "$outcome" > "$tmp" &&
+          mv -fT -- "$tmp" "$status" && sync -f -- "$status"
+      ); then
+        echo "X-port executable recovered; could not write update outcome" >&2
+        exit 0
       fi
     fi
     mv -T -- "$dir" "$dir.finished"

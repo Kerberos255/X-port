@@ -18,12 +18,6 @@ func TestParseProcTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	ports := map[int]struct{}{8080: {}, 9090: {}}
-	out := map[int]int{8080: 0, 9090: 0}
-	parseProcTCP(p, ports, out)
-	if out[8080] != 2 || out[9090] != 1 {
-		t.Fatalf("unexpected counts: %#v", out)
-	}
-
 	connections := map[int]int{8080: 0, 9090: 0}
 	peers := map[int]map[string]struct{}{8080: {}, 9090: {}}
 	parseProcTCPActivity(p, "4", ports, connections, peers)

@@ -21,6 +21,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/panelpath"
 	"github.com/Kerberos255/X-port/internal/service"
 	"github.com/Kerberos255/X-port/internal/store"
+	sysinfo "github.com/Kerberos255/X-port/internal/system"
 	"github.com/Kerberos255/X-port/internal/xray"
 )
 
@@ -42,6 +43,9 @@ func (s *Server) WithRuntime(opts RuntimeOptions) *Server {
 	s.panelTLS = opts.PanelTLS
 	s.panelListenOverride = opts.PanelListenOverride
 	s.manager = opts.Manager
+	if opts.Manager != nil {
+		s.xrayStatus = sysinfo.NewCoreStatus(opts.Manager.BinaryPath, opts.XrayService, opts.Manager.StatsServer)
+	}
 	return s
 }
 
