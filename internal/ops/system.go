@@ -191,7 +191,13 @@ func SchedulePanelActivation(service, binary, candidate string, delay time.Durat
 	defer cancel()
 	// The shell program is constant; service/binary/backup are positional arguments,
 	// never interpolated into shell source, and are validated above.
-	out, err := exec.CommandContext(ctx, "systemd-run", "--quiet", "--unit", unit, "--on-active="+delay.String(), "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=2min", "--property=Restart=on-failure", "--property=RestartSec=2s", "--property=RestartPreventExitStatus=3", "--property=StartLimitIntervalSec=10min", "--property=StartLimitBurst=4", "/bin/sh", "-c", verifiedBinaryRestartScript(), "xport-self-update", service, binary, backup, statusPath, operation, candidate).CombinedOutput()
+	// With a transient unit, systemd expands dollar expressions before /bin/sh
+	// sees them. Escape the entire argument vector, including positional paths.
+	args := []string{"--quiet", "--unit", unit, "--description=X-port verified update", "--on-active=" + delay.String(), "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=2min", "--property=Restart=on-failure", "--property=RestartSec=2s", "--property=RestartPreventExitStatus=3", "--property=StartLimitIntervalSec=10min", "--property=StartLimitBurst=4", "/bin/sh", "-c"}
+	for _, arg := range []string{verifiedBinaryRestartScript(), "xport-self-update", service, binary, backup, statusPath, operation, candidate} {
+		args = append(args, strings.ReplaceAll(arg, "$", "$$"))
+	}
+	out, err := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
