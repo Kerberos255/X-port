@@ -184,6 +184,64 @@ func (s *Store) ReplaceAccounts(accounts []model.Account) error {
 	return tx.Commit()
 }
 
+// ReplaceLiveAccounts commits a panel edit without replacing the newer traffic
+// counters another process may have committed while Xray was applying it.
+// Only an explicit quota reset can clear a surviving account's quota counters.
+func (s *Store) ReplaceLiveAccounts(accounts []model.Account, resetQuotaID int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Acquire SQLite's writer reservation before reading. A deferred read
+	// transaction cannot safely upgrade if another handle commits meanwhile.
+	if _, err := tx.Exec(`UPDATE accounts SET id=id WHERE 0`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT traffic_key,up_bytes,down_bytes,all_time_bytes,quota_bytes,monthly_reset,last_monthly_reset FROM accounts`)
+	if err != nil {
+		return err
+	}
+	current := make(map[string]model.Account, len(accounts))
+	for rows.Next() {
+		var a model.Account
+		if err := rows.Scan(&a.TrafficKey, &a.UpBytes, &a.DownBytes, &a.AllTimeBytes, &a.QuotaBytes, &a.MonthlyReset, &a.LastMonthlyReset); err != nil {
+			rows.Close()
+			return err
+		}
+		current[a.TrafficKey] = a
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	next := append([]model.Account(nil), accounts...)
+	for i := range next {
+		a := &next[i]
+		if live, ok := current[a.TrafficKey]; a.TrafficKey != "" && ok {
+			a.AllTimeBytes = live.AllTimeBytes
+			if a.QuotaBytes > 0 && live.QuotaBytes > 0 {
+				a.UpBytes, a.DownBytes = live.UpBytes, live.DownBytes
+				if a.MonthlyReset && live.MonthlyReset && a.LastMonthlyReset < live.LastMonthlyReset {
+					a.LastMonthlyReset = live.LastMonthlyReset
+				}
+			} else {
+				a.UpBytes, a.DownBytes = 0, 0
+			}
+			if resetQuotaID > 0 && a.ID == resetQuotaID {
+				a.UpBytes, a.DownBytes = 0, 0
+			}
+		}
+	}
+	if err := replaceAccountsTx(tx, next); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func replaceAccountsTx(tx *sql.Tx, accounts []model.Account) error {
 	if _, err := tx.Exec(`DELETE FROM accounts`); err != nil {
 		return err

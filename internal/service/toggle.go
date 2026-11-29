@@ -45,7 +45,7 @@ func (s *Accounts) SetEnabled(id int64, enabled bool) (accountcfg.View, error) {
 	}
 	a.UpdatedAt = now
 
-	if err := s.persistRuntimeState(current, next, true); err != nil {
+	if err := s.persistRuntimeState(current, next, true, 0); err != nil {
 		return accountcfg.View{}, err
 	}
 	return accountcfg.PublicView(*a), nil

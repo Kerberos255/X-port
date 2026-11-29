@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -81,9 +80,9 @@ func runManagerCommand(cmd string, args []string) error {
 	case "stop":
 		return serviceAction("stop", managerPanelUnit, managerXrayUnit)
 	case "restart":
-		return serviceAction("restart", managerXrayUnit, managerPanelUnit)
+		return restartManagedCLI(true)
 	case "restart-xray":
-		return serviceAction("restart", managerXrayUnit)
+		return restartManagedCLI(false)
 	case "logs":
 		return directLogs(args)
 	case "autostart":
@@ -172,9 +171,9 @@ func runManagerMenu() error {
 		case "5":
 			err = serviceAction("stop", managerPanelUnit, managerXrayUnit)
 		case "6":
-			err = serviceAction("restart", managerXrayUnit, managerPanelUnit)
+			err = restartManagedCLI(true)
 		case "7":
-			err = serviceAction("restart", managerXrayUnit)
+			err = restartManagedCLI(false)
 		case "8":
 			err = logsMenu()
 		case "9":
@@ -267,6 +266,26 @@ func unitState(unit string) string {
 		return "unknown"
 	}
 	return s
+}
+
+// Use the same accounting immediately before an explicit CLI restart as for
+// CLI updates. A stats failure is logged but cannot prevent manual recovery.
+func restartManagedCLI(includePanel bool) error {
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	paths, err := systemdunit.DetectPaths("/etc/systemd/system/"+managerPanelUnit, "/etc/systemd/system/"+managerXrayUnit)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "跳过重启前流量结算:", err)
+	} else {
+		u := &xray.Updater{BinaryPath: paths.XrayBinary(), ConfigPath: paths.XrayConfig(), Service: managerXrayUnit}
+		configureCLITraffic(u, paths.DataDir)
+		u.BeforeActivation()
+	}
+	if includePanel {
+		return serviceAction("restart", managerXrayUnit, managerPanelUnit)
+	}
+	return serviceAction("restart", managerXrayUnit)
 }
 
 func serviceAction(action string, units ...string) error {
@@ -405,20 +424,6 @@ func autostartMenu() error {
 	}
 }
 
-func validManagerBasePath(v string) bool {
-	if v == "/" {
-		return true
-	}
-	if !strings.HasPrefix(v, "/") || !strings.HasSuffix(v, "/") || strings.ContainsAny(v, "?#\\\t\r\n ") {
-		return false
-	}
-	for _, part := range strings.Split(strings.Trim(v, "/"), "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
-}
 func settingsMenu() error {
 	if err := requireRoot(); err != nil {
 		return err
@@ -434,33 +439,50 @@ func settingsMenu() error {
 	oldDomain := stringSetting(st, "panel_domain", "")
 	oldCert := stringSetting(st, "panel_cert_file", "")
 	oldKey := stringSetting(st, "panel_key_file", "")
-	fmt.Println("直接回车保留当前值；TLS cert/key 同时留空表示关闭 TLS。")
-	listen := promptReader(r, "Listen", oldListen)
-	base := normalizeBasePath(promptReader(r, "Base Path", oldBase))
-	domain := promptReader(r, "Domain", oldDomain)
-	cert := promptReader(r, "TLS cert path", oldCert)
-	key := promptReader(r, "TLS key path", oldKey)
-	if _, _, err := net.SplitHostPort(listen); err != nil {
-		return fmt.Errorf("Listen 必须是 host:port: %w", err)
+	fmt.Println("直接回车保留当前值；TLS cert/key 同时输入 - 关闭 TLS。")
+	listen, _, err := panelpath.ParseListen(promptReader(r, "Listen", oldListen))
+	if err != nil {
+		return err
 	}
-	if !validManagerBasePath(base) {
+	base := normalizeBasePath(promptReader(r, "Base Path", oldBase))
+	if !panelpath.Valid(base) {
 		return errors.New("Base Path 无效")
 	}
-	if (cert == "") != (key == "") {
-		return errors.New("TLS cert/key 必须同时设置或同时清空")
+	domain := strings.TrimSpace(promptReader(r, "Domain", oldDomain))
+	cert := promptReader(r, "TLS cert path", oldCert)
+	key := promptReader(r, "TLS key path", oldKey)
+	if cert == "-" && key == "-" {
+		cert, key = "", ""
 	}
-	if cert != "" {
-		if !filepath.IsAbs(cert) || !filepath.IsAbs(key) {
-			return errors.New("TLS 路径必须是绝对路径")
-		}
-		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
-			return fmt.Errorf("TLS 证书/私钥无法加载: %w", err)
-		}
+	if err := panelpath.ValidateTLS(cert, key); err != nil {
+		return err
 	}
-	for k, v := range map[string]string{"panel_listen": listen, "panel_base_path": base, "panel_domain": strings.TrimSpace(domain), "panel_cert_file": strings.TrimSpace(cert), "panel_key_file": strings.TrimSpace(key)} {
-		if err := st.SetSetting(k, v); err != nil {
+	oldAddr, _, _ := panelpath.ParseListen(oldListen)
+	var probe net.Listener
+	if listen != oldAddr {
+		accounts, err := st.Accounts()
+		if err != nil {
 			return err
 		}
+		if _, err := panelpath.RestoreListen(map[string]string{
+			"panel_listen": listen, "panel_cert_file": cert, "panel_key_file": key,
+			"xray_api_port": stringSetting(st, "xray_api_port", ""),
+		}, accounts, ""); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		probe, err = panelListenerWithContext(ctx, listen)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("面板无法监听 %s: %w", listen, err)
+		}
+	}
+	err = st.ApplySettings(map[string]string{"panel_listen": listen, "panel_base_path": base, "panel_domain": domain, "panel_cert_file": cert, "panel_key_file": key}, "", "", "")
+	if probe != nil {
+		probe.Close()
+	}
+	if err != nil {
+		return err
 	}
 	fmt.Println("设置已保存。")
 	if confirmReader(r, "现在重启 X-port 使设置生效？") {
@@ -673,7 +695,7 @@ func validateSnapshotPanelSettings(settings map[string]string) error {
 			return fmt.Errorf("备份 panel listen 无效: %w", err)
 		}
 	}
-	if !validManagerBasePath(normalizeBasePath(settings["panel_base_path"])) {
+	if !panelpath.Valid(normalizeBasePath(settings["panel_base_path"])) {
 		return errors.New("备份 Base Path 无效")
 	}
 	if err := panelpath.ValidateTLS(strings.TrimSpace(settings["panel_cert_file"]), strings.TrimSpace(settings["panel_key_file"])); err != nil {

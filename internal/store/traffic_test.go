@@ -3,10 +3,21 @@ package store
 import (
 	"path/filepath"
 	"testing"
+
+ "golang.org/x/crypto/bcrypt"
 	"time"
 
 	"github.com/Kerberos255/X-port/internal/model"
 )
+
+func trafficFixtureHash(t *testing.T) string {
+	t.Helper()
+	sum, err := bcrypt.GenerateFromPassword([]byte("disposable-traffic-fixture"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(sum)
+}
 
 func TestMonthlyTrafficLifecycle(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "db.sqlite"))
@@ -14,7 +25,7 @@ func TestMonthlyTrafficLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err = st.SetAdmin("admin", "test-password-hash"); err != nil {
+	if err = st.SetAdmin("admin", trafficFixtureHash(t)); err != nil {
 		t.Fatal(err)
 	}
 	zone := time.FixedZone("test UTC+8", 8*60*60)
@@ -145,7 +156,7 @@ func TestUnlimitedMonthlyDisplayResetKeepsLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.SetAdmin("admin", "test-password-hash"); err != nil {
+	if err := st.SetAdmin("admin", trafficFixtureHash(t)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceAccounts([]model.Account{

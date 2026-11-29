@@ -66,6 +66,9 @@ func (f archiveFile) decodeSnapshot() (store.Snapshot, error) {
 		return store.Snapshot{}, errors.New("unsupported X-port backup format")
 	}
 	snapshot := f.Snapshot.Snapshot
+	if err := store.ValidateBackupAdmins(snapshot.Admins); err != nil {
+		return store.Snapshot{}, err
+	}
 	snapshot.Settings = portableSettings(snapshot.Settings)
 	snapshot.Accounts = make([]model.Account, 0, len(f.Snapshot.Accounts))
 	for _, p := range f.Snapshot.Accounts {

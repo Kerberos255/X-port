@@ -14,6 +14,10 @@ func panelListenConfig() net.ListenConfig {
 }
 
 func panelListener(address string) (net.Listener, error) {
-	lc := panelListenConfig()
-	return lc.Listen(context.Background(), "tcp", address)
+	return panelListenerWithContext(context.Background(), address)
+}
+
+func panelListenerWithContext(ctx context.Context, address string) (net.Listener, error) {
+	config := panelListenConfig()
+	return config.Listen(ctx, "tcp", address)
 }

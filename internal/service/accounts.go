@@ -232,35 +232,16 @@ func initializeMonthlyCycle(a *model.Account, newlyEnabled bool) {
 	}
 }
 
-// The drafts were built before the final traffic sample. Merge only traffic
-// columns for accounts that survive the edit; never copy counters into a clone.
+// Finish the sample before touching Xray. The store merges concurrent
+// cross-process traffic updates at the final write boundary.
 func (s *Accounts) applyAccountChange(old, next []model.Account) error {
 	if s.readTraffic != nil && s.applier != nil {
 		s.settleTrafficBestEffortLocked()
-		var err error
-		old, err = s.store.Accounts()
-		if err != nil {
-			return err
-		}
-		byID := make(map[int64]model.Account, len(old))
-		for _, current := range old {
-			byID[current.ID] = current
-		}
-		month := time.Now().Format("2006-01")
-		for i := range next {
-			a := &next[i]
-			if current, ok := byID[a.ID]; ok {
-				a.UpBytes, a.DownBytes, a.AllTimeBytes = current.UpBytes, current.DownBytes, current.AllTimeBytes
-				if a.MonthlyReset && current.MonthlyReset && a.QuotaBytes > 0 && current.QuotaBytes > 0 && current.LastMonthlyReset == month {
-					a.LastMonthlyReset = month
-				}
-			}
-		}
 	}
-	return s.applyAndPersist(old, next)
+	return s.applyAndPersist(old, next, 0)
 }
 
-func (s *Accounts) applyAndPersist(old, next []model.Account) error {
+func (s *Accounts) applyAndPersist(old, next []model.Account, resetQuotaID int64) error {
 	s.trafficEpoch++
 	if s.applier == nil {
 		return errors.New("Xray applier is not configured")
@@ -268,7 +249,7 @@ func (s *Accounts) applyAndPersist(old, next []model.Account) error {
 	if err := s.applier.Apply(next); err != nil {
 		return err
 	}
-	if err := s.store.ReplaceAccounts(next); err != nil {
+	if err := s.store.ReplaceLiveAccounts(next, resetQuotaID); err != nil {
 		rollback := s.applier.Apply(old)
 		if rollback != nil {
 			return fmt.Errorf("%w: database update failed: %w; Xray rollback also failed: %w", ErrAccountRollbackUnconfirmed, err, rollback)
