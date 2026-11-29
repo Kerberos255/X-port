@@ -204,6 +204,7 @@ printf '%s' old-boot | sudo tee "$stage/boot-id" >/dev/null
 printf '%s' "$TMP/live/xport" | sudo tee "$stage/target-path" >/dev/null
 printf '%s' "$status" | sudo tee "$stage/result-path" >/dev/null
 printf '%s' test-boot-replay | sudo tee "$stage/result-operation" >/dev/null
+printf 'test-boot-replay\npending\n' | sudo tee "$status" >/dev/null
 sudo touch "$stage/activating"
 sudo systemctl start "$UNIT.service"
 [[ "$("$TMP/live/xport" version)" == 0.2.9 && "$(outcome)" == rolled_back ]]
@@ -215,3 +216,30 @@ for _ in $(seq 1 80); do
 done
 health
 echo "[upgrade] Real systemd starts the boot-recovered executable (simulated prior boot identifier)"
+
+echo "[upgrade] Recover even if the UI result directory is unavailable at boot"
+sudo systemctl stop "$UNIT.service"
+stage="$(sudo mktemp -d "$TMP/live/.xport-stage-XXXXXXXX")"
+sudo ln "$TMP/live/xport" "$stage/expected"
+sudo cp "$TMP/no-http-candidate" "$stage/activated-binary"
+sudo ln "$stage/activated-binary" "$TMP/live/reboot-candidate"
+sudo mv -fT "$TMP/live/reboot-candidate" "$TMP/live/xport"
+deferred="$TMP/unavailable-result-dir/update-result"
+printf '%s' old-boot | sudo tee "$stage/boot-id" >/dev/null
+printf '%s' "$TMP/live/xport" | sudo tee "$stage/target-path" >/dev/null
+printf '%s' "$deferred" | sudo tee "$stage/result-path" >/dev/null
+printf '%s' test-deferred-outcome | sudo tee "$stage/result-operation" >/dev/null
+sudo touch "$stage/activating"
+sudo systemctl start "$UNIT.service"
+for _ in $(seq 1 80); do
+  if health; then break; fi
+  sleep .25
+done
+health
+[[ "$("$TMP/live/xport" version)" == 0.2.9 && ! -e "$deferred" ]]
+sudo test -d "$stage"
+mkdir -p "$(dirname "$deferred")"
+sudo systemctl restart "$UNIT.service"
+[[ "$(sudo sed -n '1p' "$deferred")" == test-deferred-outcome ]]
+[[ "$(sudo sed -n '2p' "$deferred")" == rolled_back ]]
+sudo test ! -e "$stage"

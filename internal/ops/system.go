@@ -35,14 +35,17 @@ func Journal(service string, lines int) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "journalctl", "-u", service, "-n", strconv.Itoa(lines), "--no-pager", "-o", "short-iso").CombinedOutput()
+	var out journalTail
+	cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "-n", strconv.Itoa(lines), "--no-pager", "-o", "short-iso")
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
-		return "", fmt.Errorf("journalctl %s: %w: %s", service, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("journalctl %s: %w: %s", service, err, strings.TrimSpace(out.String()))
 	}
-	return string(out), nil
+	return out.String(), nil
 }
 
 func RestartService(service string) error {

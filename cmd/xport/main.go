@@ -126,6 +126,26 @@ func render(args []string)error{fs:=flag.NewFlagSet("render",flag.ContinueOnErro
 func intSetting(st *store.Store,key string,fallback int)int{v,ok,err:=st.Setting(key);if err!=nil||!ok{return fallback};n,err:=strconv.Atoi(strings.TrimSpace(v));if err!=nil{return fallback};return n}
 func stringSetting(st *store.Store,key,fallback string)string{v,ok,err:=st.Setting(key);if err!=nil||!ok{return fallback};return v}
 func normalizeBasePath(v string)string{return panelpath.Normalize(v)}
-func xrayFlags(name string,args []string)(*xray.Updater,error){fs:=flag.NewFlagSet(name,flag.ContinueOnError);bin:=fs.String("binary","/usr/local/x-port/bin/xray","Xray binary");config:=fs.String("config","/etc/x-port/xray/config.json","Xray config");serviceName:=fs.String("service","","systemd service to restart; empty during initial install");if err:=fs.Parse(args);err!=nil{return nil,err};return &xray.Updater{BinaryPath:*bin,ConfigPath:*config,Service:*serviceName},nil}
+func xrayFlags(name string, args []string) (*xray.Updater, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	bin := fs.String("binary", managerXrayBinary, "Xray binary")
+	config := fs.String("config", managerXrayConfig, "Xray config")
+	serviceName := fs.String("service", "", "systemd service to restart; empty during initial install")
+	data := fs.String("data", "", "X-port data directory for pre-update traffic accounting")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	u := &xray.Updater{BinaryPath: *bin, ConfigPath: *config, Service: *serviceName}
+	if name == "xray-update" {
+		if *data == "" {
+			*data = managerDataDir
+			if dir := filepath.Dir(*config); filepath.Base(dir) == "xray" {
+				*data = filepath.Dir(dir)
+			}
+		}
+		configureCLITraffic(u, *data)
+	}
+	return u, nil
+}
 func xrayCheck(args []string)error{u,err:=xrayFlags("xray-check",args);if err!=nil{return err};ctx,c:=context.WithTimeout(context.Background(),15*time.Second);defer c();info,_,err:=u.Check(ctx);if err!=nil{return err};b,_:=json.MarshalIndent(info,"","  ");fmt.Println(string(b));return nil}
 func xrayUpdate(args []string)error{u,err:=xrayFlags("xray-update",args);if err!=nil{return err};ctx,c:=context.WithTimeout(context.Background(),3*time.Minute);defer c();info,err:=u.Update(ctx);if err!=nil{return err};b,_:=json.MarshalIndent(info,"","  ");fmt.Println(string(b));return nil}

@@ -67,15 +67,6 @@ func parseProcTCPActivity(path, family string, ports map[int]struct{}, connectio
 	}
 }
 
-// parseProcTCP is kept for the focused parser test and raw-count callers.
-func parseProcTCP(path string, ports map[int]struct{}, out map[int]int) {
-	peers := make(map[int]map[string]struct{}, len(ports))
-	for p := range ports {
-		peers[p] = make(map[string]struct{})
-	}
-	parseProcTCPActivity(path, "test", ports, out, peers)
-}
-
 func procPort(endpoint string) (int, bool) {
 	i := strings.LastIndexByte(endpoint, ':')
 	if i < 0 || i == len(endpoint)-1 {

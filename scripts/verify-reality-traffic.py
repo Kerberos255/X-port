@@ -131,6 +131,12 @@ def verify(root, stack):
     for port in (target_port, origin_port, reality_port, api_port, socks_port):
         wait_port(port)
 
+    live_version = sp.check_output([XRAY, "version"], text=True).split()[1]
+    overview = api("overview")["system"]
+    assert overview["xrayActive"] and overview["xrayVersion"] == live_version, (
+        "overview ignored the selected Xray binary or live stats port", overview
+    )
+
     def transfer():
         saved = sp.check_output(["curl", "--noproxy", "", "--socks5-hostname", f"{HOST}:{socks_port}",
                              f"http://{HOST}:{origin_port}/payload", "--max-time", "12", "--fail", "-sS"])

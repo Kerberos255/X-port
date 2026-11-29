@@ -8,11 +8,9 @@ import (
 	"math"
 	"net"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,12 +38,6 @@ func SampleCPU(ctx context.Context) {
 			previous = current
 		}
 	}
-}
-
-var xrayVersionCache struct {
-	sync.Mutex
-	value   string
-	expires time.Time
 }
 
 func Snapshot() Info {
@@ -81,8 +73,6 @@ func Snapshot() Info {
 		DiskTotal:     dt,
 		NetworkRX:     rx,
 		NetworkTX:     tx,
-		XrayActive:    serviceActive("xport-xray.service"),
-		XrayVersion:   xrayVersion(),
 	}
 }
 
@@ -316,38 +306,4 @@ func readNetwork() (uint64, uint64) {
 		tx += b
 	}
 	return rx, tx
-}
-
-func serviceActive(name string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
-	defer cancel()
-	return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", name).Run() == nil
-}
-
-func xrayVersion() string {
-	now := time.Now()
-	xrayVersionCache.Lock()
-	defer xrayVersionCache.Unlock()
-	if now.Before(xrayVersionCache.expires) {
-		return xrayVersionCache.value
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/local/x-port/bin/xray", "version").Output()
-	if err != nil {
-		xrayVersionCache.value = ""
-		xrayVersionCache.expires = now.Add(5 * time.Second)
-		return ""
-	}
-	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	line = strings.TrimPrefix(line, "Xray ")
-	f := strings.Fields(line)
-	if len(f) == 0 {
-		xrayVersionCache.value = ""
-		xrayVersionCache.expires = now.Add(5 * time.Second)
-		return ""
-	}
-	xrayVersionCache.value = f[0]
-	xrayVersionCache.expires = now.Add(30 * time.Second)
-	return xrayVersionCache.value
 }

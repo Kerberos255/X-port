@@ -25,6 +25,10 @@ func (s *Accounts) PollTraffic(now time.Time, read func() (xray.TrafficSnapshot,
 	epoch := s.trafficEpoch
 	s.mu.Unlock()
 
+	ticket, err := s.store.StartTrafficSample(context.Background())
+	if err != nil {
+		return fmt.Errorf("reserve Xray traffic sample: %w", err)
+	}
 	sample, readErr := read()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -39,13 +43,13 @@ func (s *Accounts) PollTraffic(now time.Time, read func() (xray.TrafficSnapshot,
 		}
 		return errors.Join(fmt.Errorf("Xray stats unavailable: %w", readErr), err)
 	}
-	if err := s.persistTrafficSample(now, sample); err != nil {
+	if err := s.persistTrafficSample(now, sample, ticket); err != nil && !errors.Is(err, store.ErrStaleTrafficSample) {
 		return err
 	}
 	return s.enforceTrafficPolicy(now)
 }
 
-func (s *Accounts) persistTrafficSample(now time.Time, sample xray.TrafficSnapshot) error {
+func (s *Accounts) persistTrafficSample(now time.Time, sample xray.TrafficSnapshot, ticket int64) error {
 	counters := make([]store.TrafficCounter, 0, len(sample.Counters))
 	for tag, t := range sample.Counters {
 		counters = append(counters, store.TrafficCounter{
@@ -53,7 +57,7 @@ func (s *Accounts) persistTrafficSample(now time.Time, sample xray.TrafficSnapsh
 			UpSeen: t.UpSeen, DownSeen: t.DownSeen,
 		})
 	}
-	if err := s.store.RecordTrafficSnapshot(sample.Generation, counters, now); err != nil {
+	if err := s.store.RecordOrderedTrafficSnapshot(sample.Generation, counters, now, ticket); err != nil {
 		return fmt.Errorf("persist Xray counters: %w", err)
 	}
 	return nil
@@ -66,14 +70,25 @@ func (s *Accounts) settleTrafficLocked(ctx context.Context) error {
 	if s.readTraffic == nil {
 		return nil
 	}
-	sample, err := s.readTraffic(ctx)
-	if errors.Is(err, xray.ErrStatsListenerAbsent) {
-		return nil // A stopped core has no live counters left to settle.
+	// A separate CLI collector may have already committed a newer ticket.
+	// Resample before restarting instead of silently accepting an old result.
+	for attempt := 0; attempt < 2; attempt++ {
+		ticket, err := s.store.StartTrafficSample(ctx)
+		if err != nil {
+			return fmt.Errorf("reserve Xray traffic sample: %w", err)
+		}
+		sample, err := s.readTraffic(ctx)
+		if errors.Is(err, xray.ErrStatsListenerAbsent) {
+			return nil // A stopped core has no live counters left to settle.
+		}
+		if err != nil {
+			return fmt.Errorf("could not settle live Xray traffic: %w", err)
+		}
+		if err := s.persistTrafficSample(time.Now(), sample, ticket); !errors.Is(err, store.ErrStaleTrafficSample) {
+			return err
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("could not settle live Xray traffic: %w", err)
-	}
-	return s.persistTrafficSample(time.Now(), sample)
+	return store.ErrStaleTrafficSample
 }
 
 // SetTrafficPolicyGuard configures the maintenance gate before polling starts.
