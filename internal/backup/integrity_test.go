@@ -15,7 +15,7 @@ import (
 
 func TestLoadValidatesGzipTrailerAndSingleJSON(t *testing.T) {
 	dir := t.TempDir()
-	info, err := Create(dir, store.Snapshot{Version: 1, Settings: map[string]string{"fixture": "value"}})
+	info, err := Create(dir, store.Snapshot{Version: 1, Admins: fixtureAdmins(t), Settings: map[string]string{"fixture": "value"}})
 	if err != nil {
 		t.Fatal(err)
 	}

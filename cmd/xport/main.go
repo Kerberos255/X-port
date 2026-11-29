@@ -56,6 +56,10 @@ func serve(args []string)error{
 	fs:=flag.NewFlagSet("serve",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");listen:=fs.String("listen","","listen address override; defaults to stored panel setting");xrayBin:=fs.String("xray-binary","/usr/local/x-port/bin/xray","Xray binary");xrayConfig:=fs.String("xray-config","/etc/x-port/xray/config.json","Xray config");xrayService:=fs.String("xray-service","xport-xray.service","systemd service");apiPortFlag:=fs.Int("xray-api-port",0,"local Xray API port override");if err:=fs.Parse(args);err!=nil{return err}
 	st,err:=openData(*data);if err!=nil{return err};defer st.Close()
 	listenAddr:=strings.TrimSpace(*listen);if listenAddr==""{listenAddr=stringSetting(st,"panel_listen","")};if listenAddr==""{listenAddr=defaults.PanelListen}
+	listenAddr, _, err = panelpath.ParseListen(listenAddr)
+	if err != nil {
+		return fmt.Errorf("invalid panel listen: %w", err)
+	}
 	apiPort:=*apiPortFlag;if apiPort==0{apiPort=intSetting(st,"xray_api_port",defaults.XrayAPIPort)};if apiPort<1||apiPort>65535{return fmt.Errorf("invalid Xray API port %d",apiPort)}
 	baseConfig:=stringSetting(st,"xray_global_config","")
 	certFile:=strings.TrimSpace(stringSetting(st,"panel_cert_file",""));keyFile:=strings.TrimSpace(stringSetting(st,"panel_key_file",""));if (certFile=="")!=(keyFile==""){return errors.New("panel_cert_file and panel_key_file must be configured together")}
@@ -111,7 +115,46 @@ func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(cont
 	}
 }
 
-func initDB(args []string)error{fs:=flag.NewFlagSet("init",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");user:=fs.String("admin-user","admin","admin username");listen:=fs.String("listen",defaults.PanelListen,"initial panel listen address");if err:=fs.Parse(args);err!=nil{return err};reader:=bufio.NewReader(os.Stdin);password,err:=reader.ReadString('\n');if err!=nil&&!errors.Is(err,io.EOF){return fmt.Errorf("read password from stdin: %w",err)};password=strings.TrimRight(password,"\r\n");if len(password)<12{return errors.New("admin password must be at least 12 characters")};st,err:=openData(*data);if err!=nil{return err};defer st.Close();hash,err:=bcrypt.GenerateFromPassword([]byte(password),bcrypt.DefaultCost);if err!=nil{return err};if err:=st.SetAdmin(*user,string(hash));err!=nil{return err};if err:=st.SetSetting("panel_listen",strings.TrimSpace(*listen));err!=nil{return err};_ = st.SetSetting("panel_base_path",defaults.PanelBasePath);_ = st.SetSetting("panel_cert_file","");_ = st.SetSetting("panel_key_file","");_ = st.SetSetting("panel_domain","");_ = st.SetSetting("xray_api_port",strconv.Itoa(defaults.XrayAPIPort));_ = st.SetSetting("port_min",strconv.Itoa(defaults.PortMin));_ = st.SetSetting("port_max",strconv.Itoa(defaults.PortMax));return nil}
+func initDB(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	data := fs.String("data", managerDataDir, "data directory")
+	user := fs.String("admin-user", "admin", "admin username")
+	listen := fs.String("listen", defaults.PanelListen, "initial panel listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	addr, port, err := panelpath.ParseListen(strings.TrimSpace(*listen))
+	if err != nil {
+		return err
+	}
+	if port == defaults.XrayAPIPort {
+		return errors.New("panel listen port conflicts with the Xray API port")
+	}
+	reader := bufio.NewReader(os.Stdin)
+	password, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read password from stdin: %w", err)
+	}
+	password = strings.TrimRight(password, "\r\n")
+	if len(password) < 12 {
+		return errors.New("admin password must be at least 12 characters")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	st, err := openData(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.Initialize(*user, string(hash), map[string]string{
+		"panel_listen": addr, "panel_base_path": defaults.PanelBasePath,
+		"panel_cert_file": "", "panel_key_file": "", "panel_domain": "",
+		"xray_api_port": strconv.Itoa(defaults.XrayAPIPort),
+		"port_min": strconv.Itoa(defaults.PortMin), "port_max": strconv.Itoa(defaults.PortMax),
+	})
+}
 
 func migrateDB(args []string)error{
 	fs:=flag.NewFlagSet("migrate",flag.ContinueOnError);data:=fs.String("data","/etc/x-port","data directory");from:=fs.String("from","/etc/x-ui/x-ui.db","source x-ui database");sourceConfig:=fs.String("source-config","","source generated Xray config to preserve global sections");apply:=fs.Bool("apply",false,"replace X-port accounts and compatible panel settings");if err:=fs.Parse(args);err!=nil{return err}

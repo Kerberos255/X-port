@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+ "golang.org/x/crypto/bcrypt"
+
 	"github.com/Kerberos255/X-port/internal/accountcfg"
 	"github.com/Kerberos255/X-port/internal/model"
 	"github.com/Kerberos255/X-port/internal/store"
@@ -312,6 +314,9 @@ func TestPreRestoreCheckpointIncludesFinalTrafficSample(t *testing.T) {
 	defer st.Close()
 	a := model.Account{ID: 1, Name: "local", Port: 23971, Tag: "local", Protocol: "vless", Enabled: true}
 	if err := st.ReplaceAccounts([]model.Account{a}); err != nil { t.Fatal(err) }
+	hash, err := bcrypt.GenerateFromPassword([]byte("disposable-checkpoint-fixture"), bcrypt.MinCost)
+	if err != nil { t.Fatal(err) }
+	if err = st.SetAdmin("admin", string(hash)); err != nil { t.Fatal(err) }
 	target, err := st.Snapshot()
 	if err != nil { t.Fatal(err) }
 	s := NewAccounts(st, &fakeApply{}).WithTrafficReader(func(context.Context) (xray.TrafficSnapshot, error) {

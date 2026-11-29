@@ -3,6 +3,8 @@ package server
 import (
  "bytes"
  "archive/zip"
+ "compress/gzip"
+ "os"
  "strings"
  "encoding/json"
  "io"
@@ -63,6 +65,28 @@ func TestBackupLifecycleHTTP(t *testing.T) {
   t.Fatalf("download: %d %s",downloaded.Code,downloaded.Body.String())
  }
  backupBytes:=append([]byte(nil),downloaded.Body.Bytes()...)
+ // A readable archive with invalid credentials must not revoke the current
+ // session on import or via direct restore of an already present archive.
+ gz,err:=gzip.NewReader(bytes.NewReader(backupBytes))
+ if err!=nil{t.Fatal(err)}
+ var invalid map[string]any
+ if err=json.NewDecoder(gz).Decode(&invalid);err!=nil{t.Fatal(err)}
+ if err=gz.Close();err!=nil{t.Fatal(err)}
+ invalid["snapshot"].(map[string]any)["admins"].([]any)[0].(map[string]any)["passwordHash"]="invalid-credential-fixture"
+ var corrupt bytes.Buffer
+ writer:=gzip.NewWriter(&corrupt)
+ if err=json.NewEncoder(writer).Encode(invalid);err!=nil{t.Fatal(err)}
+ if err=writer.Close();err!=nil{t.Fatal(err)}
+ invalidImport:=request(http.MethodPost,"/api/backups/import",corrupt.Bytes(),cookie)
+ if invalidImport.Code!=http.StatusBadRequest{t.Fatalf("invalid credential import: %d %s",invalidImport.Code,invalidImport.Body.String())}
+ const invalidName="previous-import.json.gz"
+ path:=filepath.Join(dir,"backups","manual",invalidName)
+ if err=os.WriteFile(path,corrupt.Bytes(),0600);err!=nil{t.Fatal(err)}
+ invalidCredentialsRestore:=request(http.MethodPost,"/api/backups/"+invalidName+"/restore",[]byte("{}"),cookie)
+ if invalidCredentialsRestore.Code!=http.StatusBadRequest{t.Fatalf("invalid credential restore: %d %s",invalidCredentialsRestore.Code,invalidCredentialsRestore.Body.String())}
+ if live:=request(http.MethodGet,"/api/accounts",nil,cookie);live.Code!=http.StatusOK{t.Fatal("invalid credential archive revoked the running session")}
+ _=login()
+ if err=os.Remove(path);err!=nil{t.Fatal(err)}
  bad:=request(http.MethodPost,"/api/backups/import",[]byte("invalid-gzip"),cookie)
  if bad.Code!=http.StatusBadRequest{t.Fatalf("invalid backup accepted: %d",bad.Code)}
  importedReq:=httptest.NewRequest(http.MethodPost,"http://panel/api/backups/import",bytes.NewReader(backupBytes))

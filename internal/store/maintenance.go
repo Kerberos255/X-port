@@ -102,8 +102,8 @@ func (s *Store) Snapshot() (Snapshot, error) {
 }
 
 func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
-	if len(snapshot.Admins) == 0 {
-		return errors.New("snapshot has no administrator")
+	if err := ValidateBackupAdmins(snapshot.Admins); err != nil {
+		return err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -121,9 +121,6 @@ func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
 	}
 	now := time.Now().UnixMilli()
 	for _, a := range snapshot.Admins {
-		if a.Username == "" || a.PasswordHash == "" {
-			return errors.New("snapshot contains invalid administrator")
-		}
 		if _, err := tx.Exec(`INSERT INTO admins(username,password_hash,created_at,updated_at) VALUES(?,?,?,?)`, a.Username, a.PasswordHash, now, now); err != nil {
 			return err
 		}
@@ -203,6 +200,28 @@ func upsertSettingsTx(tx *sql.Tx, values map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// Initialize saves bootstrap credentials and settings in one transaction.
+func (s *Store) Initialize(username, passwordHash string, values map[string]string) error {
+	if err := ValidateBackupAdmins([]model.Admin{{Username: username, PasswordHash: passwordHash}}); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	if _, err := tx.Exec(`INSERT INTO admins(username,password_hash,created_at,updated_at) VALUES(?,?,?,?)
+		ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,updated_at=excluded.updated_at`,
+		username, passwordHash, now, now); err != nil {
+		return err
+	}
+	if err := upsertSettingsTx(tx, values); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ApplySettings(values map[string]string, oldUsername, newUsername, passwordHash string) error {

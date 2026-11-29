@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+ "golang.org/x/crypto/bcrypt"
 	"time"
 
 	"github.com/Kerberos255/X-port/internal/model"
@@ -21,9 +23,11 @@ func restoreFixture(t *testing.T) (*store.Store, store.Snapshot) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	hash, err := bcrypt.GenerateFromPassword([]byte("disposable-restore-fixture"), bcrypt.MinCost)
+	if err != nil { t.Fatal(err) }
 	before := store.Snapshot{
 		Accounts: []model.Account{{ID: 1, Name: "original", Port: 23456, Tag: "original", Protocol: "socks"}},
-		Admins:   []model.Admin{{Username: "admin", PasswordHash: "fixture-only"}},
+		Admins:   []model.Admin{{Username: "admin", PasswordHash: string(hash)}},
 		Settings: map[string]string{"xray_api_port": "10085", "xray_global_config": `{"dns":{"servers":["1.1.1.1"]}}`},
 	}
 	if err := st.ReplaceSnapshot(before); err != nil {
@@ -31,7 +35,7 @@ func restoreFixture(t *testing.T) (*store.Store, store.Snapshot) {
 	}
 	after := store.Snapshot{
 		Accounts: []model.Account{{ID: 1, Name: "restored", Port: 23457, Tag: "restored", Protocol: "socks"}},
-		Admins:   []model.Admin{{Username: "restored-admin", PasswordHash: "fixture-only"}},
+		Admins:   []model.Admin{{Username: "restored-admin", PasswordHash: string(hash)}},
 		Settings: map[string]string{"xray_api_port": "10086", "xray_global_config": `{"dns":{"servers":["9.9.9.9"]}}`},
 	}
 	return st, after

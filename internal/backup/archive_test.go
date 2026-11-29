@@ -9,9 +9,20 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/Kerberos255/X-port/internal/model"
 	"github.com/Kerberos255/X-port/internal/store"
 )
+
+func fixtureAdmins(t *testing.T) []model.Admin {
+	t.Helper()
+	sum, err := bcrypt.GenerateFromPassword([]byte("disposable-backup-fixture"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []model.Admin{{Username: "admin", PasswordHash: string(sum)}}
+}
 
 func TestBackupRoundTripPreservesRuntimeAndQuotaCycle(t *testing.T) {
 	dir := t.TempDir()
@@ -23,7 +34,7 @@ func TestBackupRoundTripPreservesRuntimeAndQuotaCycle(t *testing.T) {
 		LastMonthlyReset:   "2026-11", TrafficKey: "stable-key",
 	}
 	snapshot := store.Snapshot{Version: 1, CreatedAt: 123, Accounts: []model.Account{account},
-		Admins:         []model.Admin{{Username: "admin", PasswordHash: "fixture-only"}},
+		Admins:         fixtureAdmins(t),
 		Settings:       map[string]string{"xray_api_port": "10086"},
 		MonthlyTraffic: []store.MonthlyTraffic{{AccountKey: "stable-key", Month: "2026-11", Up: 32, DisplayBaseUp: 7}},
 	}
@@ -57,7 +68,7 @@ func TestLegacyBackupWithMissingRuntimeSettingsIsRejected(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := gzip.NewWriter(file)
-		snapshot := store.Snapshot{Version: 1, Admins: []model.Admin{{Username: "admin", PasswordHash: "fixture-only"}}}
+		snapshot := store.Snapshot{Version: 1, Admins: fixtureAdmins(t)}
 		if hasAccounts {
 			snapshot.Accounts = []model.Account{{ID: 1, Name: "old account", Port: 12345, Enabled: true, SettingsJSON: "{}"}}
 		}
@@ -84,7 +95,7 @@ func TestLegacyBackupWithMissingRuntimeSettingsIsRejected(t *testing.T) {
 func TestFirewallConfirmationIsNotPortable(t *testing.T) {
 	const key = "firewall_pending:fixture"
 	const note = "firewall_note:fixture"
-	s := store.Snapshot{Version: 1, Settings: map[string]string{key: "not portable", note: "save me"}}
+	s := store.Snapshot{Version: 1, Admins: fixtureAdmins(t), Settings: map[string]string{key: "not portable", note: "save me"}}
 	encoded, err := encodeSnapshot(s)
 	if err != nil {
 		t.Fatal(err)
@@ -96,5 +107,31 @@ func TestFirewallConfirmationIsNotPortable(t *testing.T) {
 	decoded, err := (archiveFile{Format: archiveFormat, Snapshot: encoded}).decodeSnapshot()
 	if err != nil || decoded.Settings[key] != "" || decoded.Settings[note] != "save me" {
 		t.Fatalf("wrong import settings %#v / %v", decoded.Settings, err)
+	}
+}
+
+func TestImportRejectsInvalidAdministratorCredentials(t *testing.T) {
+	good := fixtureAdmins(t)[0]
+	for _, tc := range []struct {
+		name   string
+		admins []model.Admin
+	}{
+		{"absent", nil},
+		{"malformed", []model.Admin{{Username: "admin", PasswordHash: "wrong"}}},
+		{"malformed-bcrypt-encoding", []model.Admin{{Username: "admin", PasswordHash: good.PasswordHash[:59] + "!"}}},
+		{"duplicate", []model.Admin{good, good}},
+		{"unloginable-name", []model.Admin{{Username: " admin ", PasswordHash: good.PasswordHash}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Simulate an external archive; it must not reach restore.
+			info, err := Create(dir, store.Snapshot{Version: 1, Admins: tc.admins})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(dir, info.Name); err == nil {
+				t.Fatal("invalid credentials accepted")
+			}
+		})
 	}
 }

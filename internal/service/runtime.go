@@ -153,7 +153,7 @@ func (s *Accounts) enforceTrafficPolicy(now time.Time) error {
 		}
 		defer release()
 	}
-	return s.persistRuntimeState(current, next, configChanged)
+	return s.persistRuntimeState(current, next, configChanged, 0)
 }
 
 // ResetTraffic resets the monthly display for unlimited accounts, or clears
@@ -183,7 +183,7 @@ func (s *Accounts) ResetTrafficContext(ctx context.Context, id int64) error {
 	if !a.Enabled && a.DisabledReason == "quota" && (a.ExpiryTime == 0 || a.UpdatedAt < a.ExpiryTime) {
 		a.Enabled = true; a.DisabledReason = ""; configChanged = true
 	}
-	return s.persistRuntimeState(current,next,configChanged)
+	return s.persistRuntimeState(current, next, configChanged, id)
 }
 
 var ErrTrafficSettlement = errors.New("traffic reset not performed")
@@ -191,11 +191,11 @@ var ErrTrafficSettlement = errors.New("traffic reset not performed")
 // ErrAccountRollbackUnconfirmed means Xray and SQLite may no longer agree.
 var ErrAccountRollbackUnconfirmed = errors.New("account rollback could not be confirmed")
 
-func (s *Accounts) persistRuntimeState(current, next []model.Account, configChanged bool) error {
+func (s *Accounts) persistRuntimeState(current, next []model.Account, configChanged bool, resetQuotaID int64) error {
 	if configChanged {
-		return s.applyAndPersist(current, next)
+		return s.applyAndPersist(current, next, resetQuotaID)
 	}
-	if err := s.store.ReplaceAccounts(next); err != nil {
+	if err := s.store.ReplaceLiveAccounts(next, resetQuotaID); err != nil {
 		return fmt.Errorf("persist account state: %w", err)
 	}
 	return nil
@@ -222,6 +222,9 @@ func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkp
 		return errors.New("Xray applier is not configured")
 	}
 
+	if err := store.ValidateBackupAdmins(snapshot.Admins); err != nil {
+		return err
+	}
 	port, base, err := snapshotRuntimeConfig(snapshot)
 	if err != nil {
 		return err
