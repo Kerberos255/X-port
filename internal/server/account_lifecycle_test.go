@@ -84,3 +84,44 @@ func TestAccountLifecycleThroughCurrentHTTPRoutes(t *testing.T) {
 		t.Fatalf("delete affected the wrong account: %+v", remaining.Accounts)
 	}
 }
+
+func TestCreateAccountHonorsExplicitFlowWithoutChangingDefault(t *testing.T) {
+	for _, security := range []string{"tls", "reality"} {
+		for _, tc := range []struct {
+			name string
+			flow *string
+			want string
+		}{
+			{name: "omitted", want: "xtls-rprx-vision"},
+			{name: "none", flow: new(string)},
+		} {
+			t.Run(security+"/"+tc.name, func(t *testing.T) {
+				_, h := newSecurityTestServer(t)
+				input := map[string]any{"name": "flow fixture", "protocol": "vless",
+					"network": "tcp", "security": security, "serverName": "example.com", "enabled": true}
+				if tc.flow != nil {
+					input["flow"] = *tc.flow
+				}
+				data, err := json.Marshal(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, "http://panel/api/accounts", bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(loginSecurityTest(t, h))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				var account accountcfg.View
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("create status = %d: %s", rec.Code, rec.Body)
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &account); err != nil {
+					t.Fatal(err)
+				}
+				if account.Flow != tc.want {
+					t.Fatalf("created Flow = %q, want %q", account.Flow, tc.want)
+				}
+			})
+		}
+	}
+}

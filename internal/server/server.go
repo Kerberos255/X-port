@@ -36,14 +36,18 @@ type Server struct {
 	store          *store.Store
 	accounts       *service.Accounts
 	sessions       *auth.Sessions
+	credentialsMu  sync.RWMutex // serializes credential commits/revocation with authentication
 	loginLimiter   *auth.LoginLimiter
 	ipLimiter      *auth.LoginLimiter
 	peerLimiter    *auth.LoginLimiter
+	loginSlots     chan struct{}
 	updater        *xray.Updater
 	static         fs.FS
 	dataDir        string
 	xrayService    string
 	panelService   string
+	panelListen    string
+	panelListenOverride string
 	instanceID     string
 	manager        *xray.Manager
 	firewallMu     sync.Mutex
@@ -92,6 +96,7 @@ func New(st *store.Store, accounts *service.Accounts, updater *xray.Updater, sta
 		// Independent peer limit: spoofed forwarded headers cannot reset the
 		// failure budget of the actual TCP peer (including local reverse proxies).
 		peerLimiter:    auth.NewLoginLimiter(180, 30*time.Minute),
+		loginSlots:     make(chan struct{}, 2),
 		trustedProxies: trustedProxyPrefixes(),
 		instanceID:     newServerInstanceID(),
 	}
@@ -203,12 +208,27 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(req.Username)
 	ip := s.remoteIP(r)
 	peer := directRemoteIP(r)
+	// Reserve a slot before checking rate limits so their failure accounting
+	// bounds future work while slots bound already admitted password checks.
+	select {
+	case s.loginSlots <- struct{}{}:
+		defer func() { <-s.loginSlots }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "login is busy; try again shortly")
+		return
+	}
 	key := loginRateKey(ip, username)
 	if !s.peerLimiter.Allowed(peer) || !s.ipLimiter.Allowed(ip) || !s.loginLimiter.Allowed(key) {
 		writeError(w, http.StatusTooManyRequests, "too many login attempts; try again later")
 		return
 	}
 
+	if !s.credentialsMu.TryRLock() {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "credentials are being updated; try again shortly")
+		return
+	}
 	admin, lookupErr := s.store.Admin(username)
 	hash := dummyLoginHash
 	knownUser := lookupErr == nil
@@ -218,6 +238,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	passwordErr := bcrypt.CompareHashAndPassword(hash, []byte(req.Password))
 	invalidSize := username == "" || len(username) > maxLoginUsernameBytes || len(req.Password) > maxLoginPasswordBytes
 	if invalidSize || !knownUser || passwordErr != nil {
+		s.credentialsMu.RUnlock()
 		s.loginLimiter.Fail(key)
 		s.ipLimiter.Fail(ip)
 		s.peerLimiter.Fail(peer)
@@ -230,6 +251,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.ipLimiter.Success(ip)
 	s.peerLimiter.Success(peer)
 	token, err := s.sessions.Create(admin.Username)
+	s.credentialsMu.RUnlock()
 	if err != nil {
 		writeError(w, 500, "session failure")
 		return
@@ -277,18 +299,12 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": err == nil, "database": err == nil, "time": time.Now().UnixMilli()})
 }
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	views, err := s.accounts.List()
+	total, enabled, err := s.store.CountAccounts(r.Context())
 	if err != nil {
 		writeError(w, 500, "database error")
 		return
 	}
-	enabled := 0
-	for _, v := range views {
-		if v.Enabled {
-			enabled++
-		}
-	}
-	writeJSON(w, 200, map[string]any{"system": sysinfo.Snapshot(), "accounts": map[string]int{"total": len(views), "enabled": enabled}, "xportVersion": buildinfo.Current})
+	writeJSON(w, 200, map[string]any{"system": sysinfo.Snapshot(), "accounts": map[string]int{"total": total, "enabled": enabled}, "xportVersion": buildinfo.Current})
 }
 func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	v, e := s.accounts.List()
@@ -312,30 +328,42 @@ func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, v)
 }
 func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
-	if !s.acquireMaintenance(w) { return }
+	if !s.acquireMaintenance(w) {
+		return
+	}
 	locked := true
 	defer func() {
 		if locked {
 			s.maintenanceMu.Unlock()
 		}
 	}()
-	var in accountcfg.Input
-	if decodeJSON(w, r, &in) != nil {
+	// A missing Flow keeps the API default; the editor sends "" for "None".
+	var request struct {
+		accountcfg.Input
+		Flow   *string               `json:"flow"`
+		Expert *service.ExpertConfig `json:"expert"`
+	}
+	if decodeJSON(w, r, &request) != nil {
 		return
 	}
-	v, e := s.accounts.Create(in)
+	in := request.Input
+	if request.Flow != nil {
+		in.Flow, in.FlowSpecified = *request.Flow, true
+	}
+	v, e := s.accounts.CreateWithExpert(in, request.Expert)
 	if e != nil {
 		writeError(w, 400, e.Error())
 		return
 	}
-	// Release before writing the response: the client may start an expert PUT
-	// as soon as it receives the successful base mutation response.
+	// Allow follow-up requests once the committed save is visible.
 	s.maintenanceMu.Unlock()
 	locked = false
 	writeJSON(w, 201, v)
 }
 func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
-	if !s.acquireMaintenance(w) { return }
+	if !s.acquireMaintenance(w) {
+		return
+	}
 	locked := true
 	defer func() {
 		if locked {
@@ -347,17 +375,19 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid account id")
 		return
 	}
-	var in accountcfg.Input
-	if decodeJSON(w, r, &in) != nil {
+	var request struct {
+		accountcfg.Input
+		Expert *service.ExpertConfig `json:"expert"`
+	}
+	if decodeJSON(w, r, &request) != nil {
 		return
 	}
-	v, e := s.accounts.Update(id, in)
+	v, e := s.accounts.UpdateWithExpert(id, request.Input, request.Expert)
 	if e != nil {
 		writeError(w, 400, e.Error())
 		return
 	}
-	// Release before writing the response: the client may start an expert PUT
-	// as soon as it receives the successful base mutation response.
+	// Allow follow-up requests once the committed save is visible.
 	s.maintenanceMu.Unlock()
 	locked = false
 	writeJSON(w, 200, v)

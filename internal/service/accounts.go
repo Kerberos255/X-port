@@ -68,6 +68,10 @@ func (s *Accounts) Get(id int64) (accountcfg.View, error) {
 func (s *Accounts) Raw(id int64) (model.Account, error) { return s.raw(id) }
 
 func (s *Accounts) Create(in accountcfg.Input) (accountcfg.View, error) {
+	return s.CreateWithExpert(in, nil)
+}
+
+func (s *Accounts) CreateWithExpert(in accountcfg.Input, expert *ExpertConfig) (accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -82,12 +86,17 @@ func (s *Accounts) Create(in accountcfg.Input) (accountcfg.View, error) {
 	if err := uniquePort(old, in.Port, 0); err != nil {
 		return accountcfg.View{}, err
 	}
-	if err := ensurePortFree(in.Port); err != nil {
+	if err := s.ensureAccountPortFree(in.Port); err != nil {
 		return accountcfg.View{}, err
 	}
 	a, err := accountcfg.New(in, in.Port)
 	if err != nil {
 		return accountcfg.View{}, err
+	}
+	if expert != nil {
+		if err := applyExpertInput(&a, *expert); err != nil {
+			return accountcfg.View{}, err
+		}
 	}
 	a.ID = nextAvailableAccountID(old)
 	initializeMonthlyCycle(&a, false)
@@ -103,6 +112,10 @@ func (s *Accounts) Create(in accountcfg.Input) (accountcfg.View, error) {
 }
 
 func (s *Accounts) Update(id int64, in accountcfg.Input) (accountcfg.View, error) {
+	return s.UpdateWithExpert(id, in, nil)
+}
+
+func (s *Accounts) UpdateWithExpert(id int64, in accountcfg.Input, expert *ExpertConfig) (accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -122,7 +135,7 @@ func (s *Accounts) Update(id int64, in accountcfg.Input) (accountcfg.View, error
 		return accountcfg.View{}, err
 	}
 	if in.Port != old[idx].Port {
-		if err := ensurePortFree(in.Port); err != nil {
+		if err := s.ensureAccountPortFree(in.Port); err != nil {
 			return accountcfg.View{}, err
 		}
 	}
@@ -131,6 +144,11 @@ func (s *Accounts) Update(id int64, in accountcfg.Input) (accountcfg.View, error
 	a, err := accountcfg.Update(base, in)
 	if err != nil {
 		return accountcfg.View{}, err
+	}
+	if expert != nil {
+		if err := applyExpertInput(&a, *expert); err != nil {
+			return accountcfg.View{}, err
+		}
 	}
 	if !old[idx].Enabled && !a.Enabled {
 		a.DisabledReason = old[idx].DisabledReason
@@ -184,7 +202,7 @@ func (s *Accounts) Clone(id int64, name string, port int) (accountcfg.View, erro
 		if err != nil {
 			return accountcfg.View{}, err
 		}
-	} else if err := ensurePortFree(port); err != nil {
+	} else if err := s.ensureAccountPortFree(port); err != nil {
 		return accountcfg.View{}, err
 	}
 	if err := uniquePort(old, port, 0); err != nil {

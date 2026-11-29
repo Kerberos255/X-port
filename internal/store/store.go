@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -127,6 +128,11 @@ func (s *Store) Accounts() ([]model.Account, error) {
 	return scanAccounts(s.db.Query(allAccountsQuery))
 }
 
+func (s *Store) CountAccounts(ctx context.Context) (total, enabled int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN enabled <> 0 THEN 1 END) FROM accounts`).Scan(&total, &enabled)
+	return
+}
+
 func scanAccounts(rows *sql.Rows, err error) ([]model.Account, error) {
 	if err != nil {
 		return nil, err
@@ -151,6 +157,13 @@ func (s *Store) ReplaceAccounts(accounts []model.Account) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := replaceAccountsTx(tx, accounts); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replaceAccountsTx(tx *sql.Tx, accounts []model.Account) error {
 	if _, err := tx.Exec(`DELETE FROM accounts`); err != nil {
 		return err
 	}
@@ -158,8 +171,8 @@ func (s *Store) ReplaceAccounts(accounts []model.Account) error {
 		return err
 	}
 	// A deleted account no longer belongs to the panel totals.
-	if _, err := tx.Exec(`DELETE FROM account_monthly_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`); err != nil { return err }
-	return tx.Commit()
+	_, err := tx.Exec(`DELETE FROM account_monthly_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`)
+	return err
 }
 
 func (s *Store) SetAdmin(username, passwordHash string) error {
@@ -171,15 +184,7 @@ func (s *Store) SetAdmin(username, passwordHash string) error {
 	return err
 }
 
-func (s *Store) ReplaceAdmins(admins []model.Admin) error {
-	if len(admins) == 0 {
-		return errors.New("at least one admin is required")
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func replaceAdminsTx(tx *sql.Tx, admins []model.Admin) error {
 	if _, err := tx.Exec(`DELETE FROM admins`); err != nil {
 		return err
 	}
@@ -192,7 +197,7 @@ func (s *Store) ReplaceAdmins(admins []model.Admin) error {
 			return fmt.Errorf("insert admin %q: %w", a.Username, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) Admin(username string) (model.Admin, error) {

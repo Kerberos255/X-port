@@ -4,10 +4,27 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Kerberos255/X-port/internal/model"
 )
+
+const FirewallPendingPrefix = "firewall_pending:"
+
+// Pending firewall confirmations name a local systemd job, not portable settings.
+func (s *Store) HasPendingFirewallChanges() (bool, error) {
+	settings, err := s.Settings()
+	if err != nil { return false, err }
+	now := time.Now().UnixMilli()
+	for key, value := range settings {
+		if !strings.HasPrefix(key, FirewallPendingPrefix) || value == "" { continue }
+		var pending struct { Deadline int64 `json:"deadline"` }
+		if json.Unmarshal([]byte(value), &pending) != nil || pending.Deadline <= 0 || pending.Deadline > now-60_000 { return true, nil }
+	}
+	return false, nil
+}
 
 type Snapshot struct {
 	Version   int               `json:"version"`
@@ -111,11 +128,11 @@ func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM settings`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM settings WHERE substr(key,1,?)<>?`, len(FirewallPendingPrefix), FirewallPendingPrefix); err != nil {
 		return err
 	}
 	for k, v := range snapshot.Settings {
-		if k == "" {
+		if k == "" || strings.HasPrefix(k, FirewallPendingPrefix) {
 			continue
 		}
 		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)`, k, v); err != nil {
@@ -154,19 +171,48 @@ func insertAccountsTx(tx *sql.Tx, accounts []model.Account) error {
 	return nil
 }
 
+// ApplyMigration replaces account data and applies optional admins/settings as
+// one transaction. Missing source admins or settings preserve destination values.
+func (s *Store) ApplyMigration(accounts []model.Account, admins []model.Admin, values map[string]string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := replaceAccountsTx(tx, accounts); err != nil {
+		return err
+	}
+	if len(admins) > 0 {
+		if err := replaceAdminsTx(tx, admins); err != nil {
+			return err
+		}
+	}
+	if err := upsertSettingsTx(tx, values); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func upsertSettingsTx(tx *sql.Tx, values map[string]string) error {
+	for key, value := range values {
+		if key == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) ApplySettings(values map[string]string, oldUsername, newUsername, passwordHash string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for k, v := range values {
-		if k == "" {
-			continue
-		}
-		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); err != nil {
-			return err
-		}
+	if err := upsertSettingsTx(tx, values); err != nil {
+		return err
 	}
 	if oldUsername != "" {
 		if newUsername == "" || passwordHash == "" {

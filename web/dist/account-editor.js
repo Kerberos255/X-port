@@ -1,13 +1,14 @@
 /* Account editor: form, transport selection and save flow. */
 let xportPortRangeV6={min:20000,max:60000}
 
-function editorPolicyV5(name,label,checked){
- return `<span class="editor-policy"><label class="editor-policy-control"><input name="${name}" type="checkbox" role="switch" aria-label="${label}" ${checked?'checked':''}><span class="editor-policy-track" aria-hidden="true"><i></i></span></label><span class="editor-policy-copy">${label}</span></span>`
+function editorPolicyV5(name,label,checked,{id}={}){
+ return `<span class="editor-policy"><label class="editor-policy-control"><input ${id?`id="${id}"`:`name="${name}"`} type="checkbox" role="switch" aria-label="${label}" ${checked?'checked':''}><span class="editor-policy-track" aria-hidden="true"><i></i></span></label><span class="editor-policy-copy">${label}</span></span>`
 }
 
-function syntheticExpertV6(protocol,network,security){
- const method=network==='tcp'?'raw':network
- return {protocol,method,security,acceptProxyProtocol:false,fallbacksJson:'[]',httpHeaderJson:'',supportsFallbacks:(protocol==='vless'||protocol==='trojan')&&method==='raw'&&security==='tls',supportsHttpHeader:method==='raw',supportsReality:security==='reality',supportsTls:security==='tls',supportsXhttp:method==='xhttp',xhttpMode:'auto',xhttpXPaddingBytes:'',xhttpNoSseHeader:false,xhttpScMaxBufferedPosts:0,xhttpScMaxEachPostBytes:'',xhttpScStreamUpServerSecs:'',xhttpUplinkHttpMethod:''}
+function expertCapabilitiesV3(protocol,network,security){
+ const method=network==='tcp'?'raw':network==='ws'?'websocket':network
+ return {protocol,method,security,supportsFallbacks:(protocol==='vless'||protocol==='trojan')&&method==='raw'&&security==='tls',
+  supportsHttpHeader:method==='raw',supportsReality:security==='reality',supportsTls:security==='tls',supportsXhttp:method==='xhttp'}
 }
 
 function accountQuotaCardV6(a){
@@ -71,6 +72,7 @@ function resetExistingAdvancedAfterTransportChangeV9(details,full){
  // Input/change events retain edited values (including structured Fallbacks).
  details._expertEpoch=(details._expertEpoch||0)+1
  delete details.dataset.loaded
+ delete details.dataset.loading
  details._expertData=null
  if(c){c.className='advanced-loading muted tiny';c.textContent=''}
  // Keep an already expanded editor open and replace its mode-specific fields,
@@ -81,14 +83,14 @@ function resetExistingAdvancedAfterTransportChangeV9(details,full){
  }
 }
 function renderNewAccountAdvancedV9(details){
- if(!details||!details.open)return
- const p=String($('#protocol-select')?.value||'vless').toLowerCase()
- const n=editorNetworkV9($('#network-select')?.value||'tcp')
+ if(!details||(!details.open&&!details.dataset.loaded))return
+ const protocol=String($('#protocol-select')?.value||'vless').toLowerCase()
+ const network=editorNetworkV9($('#network-select')?.value||'tcp')
  const security=String($('#security-select')?.value||'none').toLowerCase()
- details.dataset.loaded='1'
- details._expertData=syntheticExpertV6(p,n,security)
- const c=$('#expert-content')
- if(c)c.innerHTML=renderExpertV3(details._expertData)
+ const d=expertCapabilitiesV3(protocol,network,security),old=details._expertData
+ if(old?.protocol===d.protocol&&old.method===d.method&&old.security===d.security)return
+ if(old&&old.protocol!==d.protocol)details._expertDraft=null
+ mountExpertEditorV3(details,{xhttpMode:'auto',...d},{submitDefaults:true})
 }
 function bindNewAccountAdvanced(details,full){
  if(full.id||!details)return
@@ -96,8 +98,6 @@ function bindNewAccountAdvanced(details,full){
   details._newAccountAdvancedBound=true
   details.addEventListener('toggle',()=>renderNewAccountAdvancedV9(details))
  }
- // Protocol changes must also update an already expanded advanced section,
- // including when the new protocol has no transport/security selectors.
  renderNewAccountAdvancedV9(details)
 }
 function randomUUIDV10(){
@@ -185,10 +185,7 @@ function refreshProtocolFields(full){
    if(flowSelect)flowSelect.disabled=!canVision
   }
   if(transportChanged&&!initial)resetExistingAdvancedAfterTransportChangeV9(details,full)
-  if(!full.id&&details?.open){
-   details.dataset.loaded='1';details._expertData=syntheticExpertV6(p,n,security)
-   const c=$('#expert-content');if(c)c.innerHTML=renderExpertV3(details._expertData)
-  }
+  if(!full.id)renderNewAccountAdvancedV9(details)
   initial=false
  }
  net.addEventListener('change',()=>tune(true))
@@ -201,7 +198,31 @@ function accountFormHTML(a={}){
  if(editing&&!a.editable)return `<div class="modal-title"><span>IMPORTED ACCOUNT</span><h2>${esc(a.name)}</h2></div><div class="readonly-note"><p>该账号包含当前内置编辑器不支持的配置，X-port 会保持原始 Xray 配置不变。</p></div>`
  const enabled=editing?Boolean(a.enabled):true
  const range=a._portMin&&a._portMax?`${a._portMin}–${a._portMax}`:`${xportPortRangeV6.min}–${xportPortRangeV6.max}`
- return `<form id="account-form" class="account-editor-form"><div class="account-editor-scroll"><div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><div class="form-grid account-editor-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label><span class="field-label-line">${reqLabelV3('端口')} <span class="field-inline-note">（自动分配范围 ${esc(range)}）</span></span><input name="port" type="number" min="1" max="65535" value="${a.port||''}" required placeholder="请输入端口"></label><div class="full proto-credential-fields" id="proto-credential-fields"></div>${accountQuotaCardV6(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details></div></div><div class="account-editor-footer"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
+ return `<form id="account-form" class="account-editor-form"><div class="account-editor-scroll"><div class="modal-title"><span>${editing?'EDIT ACCOUNT':'NEW ACCOUNT'}</span><h2>${editing?'编辑账号':'新增账号'}</h2></div><div class="form-grid account-editor-grid"><label class="protocol-first full">${reqLabelV3('协议')}<select name="protocol" id="protocol-select" ${editing?'disabled':''}>${protocols.map(x=>option(x,x.toUpperCase(),p)).join('')}</select>${editing?'<small class="field-hint">创建后不可修改</small>':''}</label><label>${reqLabelV3('账号')}<input name="name" value="${esc(a.name||'')}" required maxlength="80"></label><label><span class="field-label-line">${reqLabelV3('端口')} <span class="field-inline-note">（自动分配范围 ${esc(range)}）</span></span><input name="port" type="number" min="1" max="65535" value="${a.port||''}" required placeholder="请输入端口"></label><div class="full proto-credential-fields" id="proto-credential-fields"></div>${accountQuotaCardV6(a)}<div class="full proto-fields" id="proto-fields"></div><details id="account-advanced" class="advanced account-advanced full"><summary><span>高级</span><svg class="advanced-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="expert-content" class="advanced-loading muted tiny"></div></details></div></div><div class="account-editor-footer"><div class="editor-policies">${editorPolicyV5('enabled','启用账号',enabled)}</div><div class="editor-actions"><button type="button" class="btn ghost" id="cancel-form">取消</button><button type="submit" class="btn primary">${editing?'保存并应用':'创建并应用'}</button></div></div></form>`
+}
+function accountSaveMatchesV3(body,saved,id,{privateFields=false}={}){
+ if(!saved||Number(saved.id)!==Number(id))return false
+ const clean=value=>String(value??'').trim(),lower=value=>clean(value).toLowerCase()
+ const protocol=lower(body.protocol),network=editorNetworkV9(body.network),security=lower(body.security)||'none'
+ const directs=protocol==='socks'||protocol==='http'
+ if(clean(saved.name)!==clean(body.name)||lower(saved.protocol)!==protocol||
+    (body.port&&Number(saved.port)!==body.port)||Boolean(saved.enabled)!==body.enabled||
+    Boolean(saved.monthlyReset)!==body.monthlyReset||Number(saved.quotaBytes||0)!==body.quotaBytes||
+    Number(saved.expiryTime||0)!==body.expiryTime)return false
+ if(!directs&&(editorNetworkV9(saved.network)!==network||(lower(saved.security)||'none')!==security))return false
+ if(protocol==='vless'&&clean(saved.flow)!==clean(body.flow))return false
+ if(protocol==='shadowsocks'&&clean(body.method)&&lower(saved.method)!==lower(body.method))return false
+ if(protocol==='vmess'&&clean(body.clientSecurity)&&lower(saved.clientSecurity)!==lower(body.clientSecurity))return false
+ if(!directs&&['ws','httpupgrade','xhttp'].includes(network)&&
+    (clean(saved.host)!==clean(body.host)||clean(saved.path)!==clean(body.path)))return false
+ if(!directs&&network==='grpc'&&clean(saved.serviceName)!==clean(body.serviceName))return false
+ if(security==='reality'&&['serverName','dest','shortId'].some(k=>clean(body[k])&&clean(saved[k])!==clean(body[k])))return false
+ // List responses intentionally omit secret fields. A detail read after a lost
+ // response can verify explicitly submitted values; blanks use server defaults.
+ return !privateFields||(
+  ['credential','username','privateKey'].every(k=>!clean(body[k])||clean(saved[k])===clean(body[k]))&&
+  ['password','serverPassword'].every(k=>!body[k]||saved[k]===body[k])
+ )
 }
 async function openAccountModalV3(a=null){
  let full=a||{}
@@ -232,6 +253,7 @@ async function openAccountModalV3(a=null){
   const f=e.currentTarget
   // Even programmatic submit events must never issue a second write.
   if(f.dataset.submitting==='1')return
+  if(details?.dataset.loading==='1'){toast('高级配置仍在读取，请稍后保存',true);return}
   f.dataset.submitting='1'
   const data=new FormData(f)
   const value=name=>data.get(name)??''
@@ -248,9 +270,15 @@ async function openAccountModalV3(a=null){
    if(expertData.realityPrivateKey)body.privateKey=expertData.realityPrivateKey
    if(expertData.realityShortIds.length)body.shortId=expertData.realityShortIds[0]
   }
+  if(expertData)body.expert=expertData
   const b=f.querySelector('button[type=submit]')
   b.disabled=true;b.textContent='应用中…'
-  let savedID=Number(full.id||0),accountSaved=false,expertDeferred=false
+  let savedID=Number(full.id||0)
+  const expertMatches=async id=>!expertData||expertConfigMatchesV3(
+   expertData,await api(`/api/accounts/${id}/expert`),{creating:!full.id})
+  const readMatches=async id=>accountSaveMatchesV3(
+   {...body,port:body.port||Number(full.port||0)},await api(`/api/accounts/${id}`),id,{privateFields:true}
+  )&&await expertMatches(id)
   try{
    // Snapshot the authoritative IDs before the write. A stale rendered list
    // cannot distinguish an existing port conflict from a newly created row.
@@ -264,57 +292,32 @@ async function openAccountModalV3(a=null){
     detail:(body.name||'账号')+' · '+(body.port||'自动端口')+' / '+String(p).toUpperCase(),
     perform:async()=>{
      const result=full.id
-      ?await mutationWithRecoveryV3(()=>accountWriteAfterMaintenanceV3(()=>api(`/api/accounts/${full.id}`,{method:'PUT',body:JSON.stringify(body)})),async()=>{const cur=await api(`/api/accounts/${full.id}`);return cur.name===body.name&&Number(cur.port)===(body.port||Number(cur.port))})
-      :await createAccountWithRecoveryV3(body,before)
+      ?await mutationWithRecoveryV3(()=>accountWriteAfterMaintenanceV3(()=>api(`/api/accounts/${full.id}`,{method:'PUT',body:JSON.stringify(body)})),()=>readMatches(full.id))
+      :await createAccountWithRecoveryV3(body,before,undefined,created=>readMatches(created.id))
      savedID=Number(full.id||result.value?.id||0)
-     if(!full.id&&!savedID){
-      const created=await readCreatedAccountV3(before,body)
-      savedID=Number(created?.id||0)
-     }
-     if(!full.id&&!savedID){
-      const uncertain=new Error('创建请求状态已变化，但无法确认新账号 ID；请刷新账号列表，不要重复创建')
+     if(!savedID){
+      const uncertain=new Error('创建请求结果尚未确认；请刷新账号列表，不要重复创建')
       uncertain.uncertain=true
       throw uncertain
-     }
-     accountSaved=true
-     if(expertData&&savedID){
-      if(result.xrayReady===false)expertDeferred=true
-      else await applyConfirmedMutationV3(
-       ()=>accountWriteAfterMaintenanceV3(()=>api(`/api/accounts/${savedID}/expert`,{method:'PUT',body:JSON.stringify(expertData)})),
-       async()=>expertConfigMatchesV3(expertData,await api(`/api/accounts/${savedID}/expert`)))
      }
      return result
     },
     verify:async()=>{
      const rows=await XportOperation.refreshAccounts()
      const saved=rows.find(x=>Number(x.id)===savedID)
-     if(!saved||saved.name!==body.name||
-       String(saved.protocol).toLowerCase()!==String(body.protocol).toLowerCase()||
-       (body.port&&Number(saved.port)!==body.port)||
-       Boolean(saved.enabled)!==body.enabled||
-       Boolean(saved.monthlyReset)!==body.monthlyReset||
-       Number(saved.quotaBytes||0)!==body.quotaBytes||
-       Number(saved.expiryTime||0)!==body.expiryTime)
-      throw uncertainMutationV3('账号 ID、配置或流量额度与提交内容不一致')
+     if(!accountSaveMatchesV3(body,saved,savedID)||!await expertMatches(savedID))
+      throw uncertainMutationV3('账号配置与提交内容不一致')
     }
    })
    closeModal()
    void loadOnlineConnectionsV3(false).catch(()=>{})
    const action=full.id?'账号已更新':'账号已创建'
    const delayed=outcome?.xrayReady===false
-   toast(expertDeferred?action+'；Xray 尚未恢复，高级设置未应用，请稍后编辑确认':
-    delayed?action+'；Xray 尚未确认恢复，请检查核心状态':action,
-    delayed||expertDeferred)
+   toast(delayed?action+'；Xray 尚未确认恢复，请检查核心状态':action,delayed)
   }catch(err){
-   if(accountSaved){
-    closeModal()
-    try{await XportOperation.refreshAccounts()}catch{}
-    toast((full.id?'账号已保存':'账号已创建')+'，但后续设置或列表核对未完成：'+err.message,true)
-   }else{
-    const uncertain=Boolean(err.applied||err.uncertain)
-    if(!uncertain){f.dataset.submitting='0';b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
-    toast((uncertain?'操作结果尚未确认，请先刷新账号列表：':'')+err.message,true)
-   }
+   const uncertain=Boolean(err.applied||err.uncertain)
+   if(!uncertain){f.dataset.submitting='0';b.disabled=false;b.textContent=full.id?'保存并应用':'创建并应用'}
+   toast(err.message,true)
   }
  }
 }

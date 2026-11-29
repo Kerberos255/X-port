@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Kerberos255/X-port/internal/model"
 	"github.com/Kerberos255/X-port/internal/store"
@@ -32,8 +33,19 @@ type archiveSnapshot struct {
 	Accounts []archiveAccount `json:"accounts"`
 }
 
+func portableSettings(settings map[string]string) map[string]string {
+	result := make(map[string]string, len(settings))
+	for key, value := range settings {
+		if !strings.HasPrefix(key, store.FirewallPendingPrefix) {
+			result[key] = value
+		}
+	}
+	return result
+}
+
 func encodeSnapshot(snapshot store.Snapshot) (archiveSnapshot, error) {
 	out := archiveSnapshot{Snapshot: snapshot, Accounts: make([]archiveAccount, 0, len(snapshot.Accounts))}
+	out.Settings = portableSettings(snapshot.Settings)
 	for _, a := range snapshot.Accounts {
 		p := archiveAccount{Account: a, SettingsJSON: a.SettingsJSON, StreamSettingsJSON: a.StreamSettingsJSON, SniffingJSON: a.SniffingJSON, LastMonthlyReset: a.LastMonthlyReset}
 		if !p.hasRuntimeConfig() {
@@ -54,6 +66,7 @@ func (f archiveFile) decodeSnapshot() (store.Snapshot, error) {
 		return store.Snapshot{}, errors.New("unsupported X-port backup format")
 	}
 	snapshot := f.Snapshot.Snapshot
+	snapshot.Settings = portableSettings(snapshot.Settings)
 	snapshot.Accounts = make([]model.Account, 0, len(f.Snapshot.Accounts))
 	for _, p := range f.Snapshot.Accounts {
 		if !p.hasRuntimeConfig() {

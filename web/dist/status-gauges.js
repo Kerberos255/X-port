@@ -126,7 +126,7 @@
    ['1 分钟平均负载',fmt(load1)],['5 分钟平均负载',fmt(load5)],['15 分钟平均负载',fmt(load15)],['逻辑核心',String(cores)]
   ]);
   draw('cpu',cpu,cores+' 个逻辑核心',[
-   ['CPU 使用率',fmt(cpu)+'%'],['CPU 空闲',fmt(Number.isFinite(cpu)?Math.max(0,100-cpu):NaN)+'%'],['逻辑核心',String(cores)],['采样间隔','120 ms']
+   ['CPU 使用率',fmt(cpu)+'%'],['CPU 空闲',fmt(Number.isFinite(cpu)?Math.max(0,100-cpu):NaN)+'%'],['逻辑核心',String(cores)],['采样间隔','1 秒']
   ]);
   const mp=percent(memUsed,memTotal);
   draw('memory',mp,bytes(memUsed)+' / '+bytes(memTotal),[
@@ -137,12 +137,4 @@
   ]);
   if(activeRing&&!tooltip.hidden){paintTooltip(activeRing.closest('.status-gauge-card').dataset.gauge);position()}
  };
- if(typeof loadOverview==='function'){
-  const original=loadOverview;
-  loadOverview=async function(...args){
-   const result=await original.apply(this,args);
-   if(typeof state!=='undefined'&&state.overview?.system)window.renderStatusGauges(state.overview.system);
-   return result;
-  };
- }
 })();

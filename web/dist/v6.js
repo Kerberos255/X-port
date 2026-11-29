@@ -51,7 +51,7 @@ async function saveSettingsV6(e){
  if(!/^\d+$/.test(port)||Number(port)<1||Number(port)>65535){
   toast('面板端口必须是 1–65535',true);return
  }
- const body={panelListen:joinPanelListenV6(xportPanelListenHostV6,port),
+ const body={panelListen:joinPanelListenV6(xportPanelListenHostV6,String(Number(port))),
   panelBasePath:formValue(f,'panelBasePath'),panelDomain:formValue(f,'panelDomain'),
   panelCertFile:formValue(f,'panelCertFile'),panelKeyFile:formValue(f,'panelKeyFile'),
   xrayApiPort:Number(formValue(f,'xrayApiPort')),

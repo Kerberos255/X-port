@@ -37,7 +37,7 @@ func randomPortStart(minPort, maxPort int) int {
 	return minPort + int(n.Int64())
 }
 
-func nextFreePortFrom(accounts []model.Account, minPort, maxPort, reserved, start int) int {
+func nextFreePortFrom(accounts []model.Account, minPort, maxPort, reserved, start int, alsoReserved ...int) int {
 	if minPort < 1 || maxPort < minPort {
 		return 0
 	}
@@ -45,6 +45,9 @@ func nextFreePortFrom(accounts []model.Account, minPort, maxPort, reserved, star
 		start = minPort
 	}
 	used := map[int]bool{reserved: true}
+	for _, port := range alsoReserved {
+		used[port] = true
+	}
 	for _, a := range accounts {
 		used[a.Port] = true
 	}
@@ -61,13 +64,37 @@ func nextFreePortFrom(accounts []model.Account, minPort, maxPort, reserved, star
 	return 0
 }
 
-func nextFreePort(accounts []model.Account, minPort, maxPort, reserved int) int {
-	return nextFreePortFrom(accounts, minPort, maxPort, reserved, randomPortStart(minPort, maxPort))
+func (s *Accounts) configuredPanelPort() (int, error) {
+	listen, _, err := s.store.Setting("panel_listen")
+	if err != nil {
+		return 0, err
+	}
+	_, raw, err := net.SplitHostPort(listen)
+	if err != nil {
+		return 0, nil
+	}
+	port, _ := strconv.Atoi(raw)
+	return port, nil
+}
+
+func (s *Accounts) ensureAccountPortFree(port int) error {
+	panelPort, err := s.configuredPanelPort()
+	if err != nil {
+		return err
+	}
+	if panelPort != 0 && port == panelPort {
+		return fmt.Errorf("port %d is reserved for the configured panel address", port)
+	}
+	return ensurePortFree(port)
 }
 
 func (s *Accounts) automaticPort(accounts []model.Account) (port, minPort, maxPort int, err error) {
 	minPort, maxPort, apiPort := s.portDefaults()
-	port = nextFreePort(accounts, minPort, maxPort, apiPort)
+	panelPort, err := s.configuredPanelPort()
+	if err != nil {
+		return 0, minPort, maxPort, err
+	}
+	port = nextFreePortFrom(accounts, minPort, maxPort, apiPort, randomPortStart(minPort, maxPort), panelPort)
 	if port == 0 {
 		return 0, minPort, maxPort, fmt.Errorf("no automatic port available in %d-%d", minPort, maxPort)
 	}

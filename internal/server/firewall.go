@@ -351,8 +351,7 @@ func (s *Server) firewallRuleChange(w http.ResponseWriter,r *http.Request){
  if in.Action=="add"{
   if err:=s.store.SetSetting("firewall_owned:"+id,"v1");err!=nil{
    rbctx,done:=context.WithTimeout(context.Background(),35*time.Second)
-   var rollback error
-   if in.Action=="resume-drop"{rollback=ops.ApplySimpleDrop(rbctx,s.store.Dir(),"remove",in.Port,in.Protocol,in.Zone)}else{rollback=ops.ApplyFirewall(rbctx,s.store.Dir(),"remove",in.Port,in.Protocol,in.Zone)}
+   rollback:=ops.ApplyFirewall(rbctx,s.store.Dir(),"remove",in.Port,in.Protocol,in.Zone)
    done()
    writeError(w,500,fmt.Sprintf("ownership persistence failed; rollback: %v",rollback));return
   }

@@ -36,17 +36,6 @@ func EstablishedTCPActivityByLocalPort(ports map[int]struct{}) map[int]TCPActivi
 	return out
 }
 
-// EstablishedTCPByLocalPort preserves the original connection-count helper for
-// callers that explicitly need raw ESTABLISHED socket counts.
-func EstablishedTCPByLocalPort(ports map[int]struct{}) map[int]int {
-	activity := EstablishedTCPActivityByLocalPort(ports)
-	out := make(map[int]int, len(activity))
-	for p, a := range activity {
-		out[p] = a.Connections
-	}
-	return out
-}
-
 func parseProcTCPActivity(path, family string, ports map[int]struct{}, connections map[int]int, peers map[int]map[string]struct{}) {
 	f, err := os.Open(path)
 	if err != nil {
