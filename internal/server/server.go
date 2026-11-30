@@ -197,7 +197,6 @@ var dummyLoginHash = func() []byte {
 }()
 
 const (
-	maxLoginUsernameBytes = 128
 	maxLoginPasswordBytes = 1024
 	maxLoginBodyBytes     = 16 << 10
 )
@@ -234,14 +233,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "credentials are being updated; try again shortly")
 		return
 	}
-	admin, lookupErr := s.store.Admin(username)
+	admin, revision, lookupErr := s.store.AdminForLogin(r.Context(), username)
 	hash := dummyLoginHash
 	knownUser := lookupErr == nil
 	if knownUser {
 		hash = []byte(admin.PasswordHash)
 	}
 	passwordErr := bcrypt.CompareHashAndPassword(hash, []byte(req.Password))
-	invalidSize := username == "" || len(username) > maxLoginUsernameBytes || len(req.Password) > maxLoginPasswordBytes
+	invalidSize := auth.ValidateUsername(username) != nil || len(req.Password) > maxLoginPasswordBytes
 	if invalidSize || !knownUser || passwordErr != nil {
 		s.credentialsMu.RUnlock()
 		s.loginLimiter.Fail(key)
@@ -255,7 +254,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.loginLimiter.Success(key)
 	s.ipLimiter.Success(ip)
 	s.peerLimiter.Success(peer)
-	token, err := s.sessions.Create(admin.Username)
+	token, err := s.sessions.Create(admin.Username, revision)
 	s.credentialsMu.RUnlock()
 	if err != nil {
 		writeError(w, 500, "session failure")
@@ -286,8 +285,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token 
 
 func (s *Server) require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie("xport_session")
-		if err != nil || !s.sessions.Valid(c.Value) {
+		if _, ok := s.sessionUsername(r); !ok {
 			writeError(w, 401, "unauthorized")
 			return
 		}

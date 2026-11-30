@@ -28,7 +28,7 @@ func TestTrafficCheckpointIsAtomicAndSurvivesRestart(t *testing.T) {
 	}
 	check := func(up, down int64) {
 		t.Helper()
-		got, err := st.AccountTraffic("2026-02")
+		_, got, err := st.AccountsWithTraffic("2026-02")
 		expect := AccountTrafficTotals{MonthUp: up, MonthDown: down, LifetimeUp: up, LifetimeDown: down}
 		if err != nil || got[1] != expect {
 			t.Fatalf("ledger %+v, expected %+v (%v)", got[1], expect, err)

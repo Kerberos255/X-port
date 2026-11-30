@@ -121,6 +121,7 @@ func TestImportRejectsInvalidAdministratorCredentials(t *testing.T) {
 		{"malformed-bcrypt-encoding", []model.Admin{{Username: "admin", PasswordHash: good.PasswordHash[:59] + "!"}}},
 		{"duplicate", []model.Admin{good, good}},
 		{"unloginable-name", []model.Admin{{Username: " admin ", PasswordHash: good.PasswordHash}}},
+		{"oversized-name", []model.Admin{{Username: strings.Repeat("中", 43), PasswordHash: good.PasswordHash}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

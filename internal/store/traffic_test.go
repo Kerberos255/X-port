@@ -69,15 +69,17 @@ func TestMonthlyTrafficLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	record(a.Tag, 1, 2, feb)
-	rows, err := st.AccountMonthlyTraffic(1, "2026-01", "2026-02")
+	rowsSnapshot, err := st.ReadAccountTraffic(1, "2026-01", "2026-02")
+	rows := rowsSnapshot.Months
 	if err != nil || len(rows) != 2 || rows[0].Up != 6 || rows[0].Down != 13 || rows[1].Up != 3 || rows[1].Down != 4 {
 		t.Fatalf("monthly after edit/reset: %+v %v", rows, err)
 	}
-	other, err := st.AccountMonthlyTraffic(2, "2026-02", "2026-02")
+	otherSnapshot, err := st.ReadAccountTraffic(2, "2026-02", "2026-02")
+	other := otherSnapshot.Months
 	if err != nil || len(other) != 1 || other[0].Up != 2 || other[0].Down != 8 || read()[1].AllTimeBytes != 10 {
 		t.Fatalf("editing or resetting one account changed the other account: %+v %v", other, err)
 	}
-	totals, err := st.AccountTraffic("2026-02")
+	_, totals, err := st.AccountsWithTraffic("2026-02")
 	if err != nil || totals[1] != (AccountTrafficTotals{MonthUp: 6, MonthDown: 13, LifetimeUp: 9, LifetimeDown: 17}) ||
 		totals[2] != (AccountTrafficTotals{MonthUp: 2, MonthDown: 8, LifetimeUp: 2, LifetimeDown: 8}) {
 		t.Fatalf("directional totals after edit and reset: %+v %v", totals, err)
@@ -95,14 +97,16 @@ func TestMonthlyTrafficLifecycle(t *testing.T) {
 	if err = st.ReplaceAccounts([]model.Account{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = st.AccountMonthlyTraffic(1, "2026-01", "2026-02")
+	rowsSnapshot, err = st.ReadAccountTraffic(1, "2026-01", "2026-02")
+	rows = rowsSnapshot.Months
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("reused ID inherited history: %+v %v", rows, err)
 	}
 	if err = st.ReplaceSnapshot(snap); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = st.AccountMonthlyTraffic(1, "2026-01", "2026-02")
+	rowsSnapshot, err = st.ReadAccountTraffic(1, "2026-01", "2026-02")
+	rows = rowsSnapshot.Months
 	if err != nil || len(rows) != 2 || rows[0].Down != 13 {
 		t.Fatalf("history after restore: %+v %v", rows, err)
 	}
@@ -117,11 +121,12 @@ func TestMonthlyTrafficLifecycle(t *testing.T) {
 	if x := read()[0]; x.AllTimeBytes != 526 || x.TrafficKey == "" {
 		t.Fatalf("legacy snapshot lost lifetime or lacks identity: %+v", x)
 	}
-	rows, err = st.AccountMonthlyTraffic(1, "2026-01", "2026-02")
+	rowsSnapshot, err = st.ReadAccountTraffic(1, "2026-01", "2026-02")
+	rows = rowsSnapshot.Months
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("legacy backup fabricated history: %+v %v", rows, err)
 	}
-	if since, err := st.TrafficCoverage(); err != nil || since == "" {
+	if since, _, err := st.Setting(trafficCoverageKey); err != nil || since == "" {
 		t.Fatalf("legacy backup missing coverage timestamp: %q %v", since, err)
 	}
 }
@@ -144,7 +149,7 @@ func TestMonthlyTrafficFailedBatchDoesNotRolloverOrAccumulate(t *testing.T) {
 	if err != nil || got[0].UpBytes != 45 || got[0].LastMonthlyReset != "2026-01" {
 		t.Fatalf("partial account write: %+v %v", got, err)
 	}
-	rows, err := st.AccountTraffic("2026-02")
+	_, rows, err := st.AccountsWithTraffic("2026-02")
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("partial monthly write: %+v %v", rows, err)
 	}
@@ -175,7 +180,7 @@ func TestUnlimitedMonthlyDisplayResetKeepsLedger(t *testing.T) {
 	}
 	verify := func(month string, want AccountTrafficTotals) {
 		t.Helper()
-		got, err := st.AccountTraffic(month)
+		_, got, err := st.AccountsWithTraffic(month)
 		if err != nil || got[1] != want {
 			t.Fatalf("%s: got %+v, want %+v, err %v", month, got[1], want, err)
 		}
@@ -190,7 +195,8 @@ func TestUnlimitedMonthlyDisplayResetKeepsLedger(t *testing.T) {
 	verify("2026-11", AccountTrafficTotals{LifetimeUp: 10, LifetimeDown: 20})
 	record(nov, 3, 4)
 	verify("2026-11", AccountTrafficTotals{MonthUp: 3, MonthDown: 4, LifetimeUp: 13, LifetimeDown: 24})
-	history, err := st.AccountMonthlyTraffic(1, "2026-11", "2026-11")
+	historySnapshot, err := st.ReadAccountTraffic(1, "2026-11", "2026-11")
+	history := historySnapshot.Months
 	if err != nil || len(history) != 1 || history[0].Up != 13 || history[0].Down != 24 {
 		t.Fatalf("monthly ledger changed: %+v %v", history, err)
 	}
@@ -206,7 +212,7 @@ func TestUnlimitedMonthlyDisplayResetKeepsLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify("2026-11", AccountTrafficTotals{MonthUp: 3, MonthDown: 4, LifetimeUp: 13, LifetimeDown: 24})
-	all, err := st.AccountTraffic("2026-11")
+	_, all, err := st.AccountsWithTraffic("2026-11")
 	if err != nil || all[2].MonthUp != 8 || all[2].MonthDown != 9 {
 		t.Fatalf("another account changed: %+v %v", all, err)
 	}
@@ -245,7 +251,7 @@ func TestRecordTrafficBatchAcrossAccounts(t *testing.T) {
 	if got[1].UpBytes != 3 || got[1].DownBytes != 4 || got[1].AllTimeBytes != 7 {
 		t.Fatalf("account B traffic = %+v", got[1])
 	}
-	totals, err := st.AccountTraffic("2026-02")
+	_, totals, err := st.AccountsWithTraffic("2026-02")
 	if err != nil || totals[got[0].ID] != (AccountTrafficTotals{MonthUp: 10, MonthDown: 20, LifetimeUp: 10, LifetimeDown: 20}) ||
 		totals[got[1].ID] != (AccountTrafficTotals{MonthUp: 3, MonthDown: 4, LifetimeUp: 3, LifetimeDown: 4}) {
 		t.Fatalf("monthly and lifetime totals = %+v (%v)", totals, err)

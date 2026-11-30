@@ -9,6 +9,7 @@ import (
 
 type Session struct {
 	Username string
+	Revision int64
 	Expires  time.Time
 }
 
@@ -21,7 +22,7 @@ type Sessions struct {
 func NewSessions(ttl time.Duration) *Sessions {
 	return &Sessions{values: map[string]Session{}, ttl: ttl}
 }
-func (s *Sessions) Create(username string) (string, error) {
+func (s *Sessions) Create(username string, revision int64) (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
@@ -30,35 +31,21 @@ func (s *Sessions) Create(username string) (string, error) {
 	now := time.Now()
 	s.mu.Lock()
 	s.pruneExpiredLocked(now)
-	s.values[token] = Session{Username: username, Expires: now.Add(s.ttl)}
+	s.values[token] = Session{Username: username, Revision: revision, Expires: now.Add(s.ttl)}
 	s.mu.Unlock()
 	return token, nil
 }
-func (s *Sessions) Valid(token string) bool {
+func (s *Sessions) Get(token string) (Session, bool) {
 	s.mu.RLock()
 	v, ok := s.values[token]
 	s.mu.RUnlock()
-	if !ok {
-		return false
+	if !ok || !time.Now().Before(v.Expires) {
+		if ok {
+			s.Delete(token)
+		}
+		return Session{}, false
 	}
-	if time.Now().After(v.Expires) {
-		s.Delete(token)
-		return false
-	}
-	return true
-}
-func (s *Sessions) Username(token string) (string, bool) {
-	s.mu.RLock()
-	v, ok := s.values[token]
-	s.mu.RUnlock()
-	if !ok {
-		return "", false
-	}
-	if time.Now().After(v.Expires) {
-		s.Delete(token)
-		return "", false
-	}
-	return v.Username, true
+	return v, true
 }
 func (s *Sessions) Clear() {
 	s.mu.Lock()

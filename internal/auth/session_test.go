@@ -9,7 +9,7 @@ func TestCreatePrunesExpiredSessions(t *testing.T) {
 	s := NewSessions(time.Hour)
 	s.values["expired"] = Session{Username: "old", Expires: time.Now().Add(-time.Minute)}
 	s.values["live"] = Session{Username: "keep", Expires: time.Now().Add(time.Hour)}
-	if _, err := s.Create("new"); err != nil {
+	if _, err := s.Create("new", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := s.values["expired"]; ok {

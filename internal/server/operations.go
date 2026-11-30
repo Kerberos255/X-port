@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/ops"
@@ -423,7 +424,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		defer s.credentialsMu.Unlock()
 		oldUsername = currentUser
 	}
-	if err := s.store.ApplySettings(values, oldUsername, in.AdminUsername, newHash); err != nil {
+	revision, err := s.store.ApplySettings(values, oldUsername, in.AdminUsername, newHash)
+	if err != nil {
 		if apiChanged {
 			s.accounts.SettleBeforeActivation()
 			if rollbackErr := s.manager.ApplyWithAPIPort(accounts, oldAPI); rollbackErr != nil {
@@ -435,7 +437,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if adminChanging && !s.rotateSettingsSession(w, r, in.AdminUsername) {
+	if adminChanging && !s.rotateSettingsSession(w, r, in.AdminUsername, revision) {
 		return
 	}
 	restartRequired := effectivePanel != in.PanelListen || oldBase != in.PanelBasePath || oldCert != in.PanelCertFile || oldKey != in.PanelKeyFile
@@ -477,11 +479,12 @@ func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
 	if changed {
 		s.credentialsMu.Lock()
 		defer s.credentialsMu.Unlock()
-		if err := s.store.ApplySettings(nil, currentUser, in.AdminUsername, hash); err != nil {
+		revision, err := s.store.ApplySettings(nil, currentUser, in.AdminUsername, hash)
+		if err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
-		if !s.rotateSettingsSession(w, r, in.AdminUsername) {
+		if !s.rotateSettingsSession(w, r, in.AdminUsername, revision) {
 			return
 		}
 	}
@@ -512,9 +515,9 @@ func (s *Server) settingsCredentialHash(currentUser, newUser, currentPassword, n
 	return string(hash), true, 0, nil
 }
 
-func (s *Server) rotateSettingsSession(w http.ResponseWriter, r *http.Request, username string) bool {
+func (s *Server) rotateSettingsSession(w http.ResponseWriter, r *http.Request, username string, revision int64) bool {
 	s.sessions.Clear()
-	token, err := s.sessions.Create(username)
+	token, err := s.sessions.Create(username, revision)
 	if err != nil {
 		writeError(w, 500, "settings saved but session rotation failed; sign in again")
 		return false
@@ -528,7 +531,19 @@ func (s *Server) sessionUsername(r *http.Request) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return s.sessions.Username(c.Value)
+	session, ok := s.sessions.Get(c.Value)
+	if !ok {
+		return "", false
+	}
+	revision, err := s.store.CredentialRevision(r.Context())
+	if err != nil {
+		return "", false // Fail closed without discarding a session on a temporary storage error.
+	}
+	if revision != session.Revision {
+		s.sessions.Delete(c.Value)
+		return "", false
+	}
+	return session.Username, true
 }
 func settingString(st interface {
 	Setting(string) (string, bool, error)
@@ -559,8 +574,11 @@ type settingTextLimit struct {
 }
 
 func validateCredentialInput(username, currentPassword, newPassword string) error {
+	if err := auth.ValidateUsername(username); err != nil {
+		return err
+	}
 	return validateSettingText([]settingTextLimit{
-		{"admin username", username, 128}, {"current password", currentPassword, 4096},
+		{"current password", currentPassword, 4096},
 		{"new password", newPassword, 72},
 	})
 }

@@ -42,11 +42,7 @@ func (s *Accounts) WithTrafficReader(read func(context.Context) (xray.TrafficSna
 func (s *Accounts) List() ([]accountcfg.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	accounts, err := s.store.Accounts()
-	if err != nil {
-		return nil, err
-	}
-	traffic, err := s.store.AccountTraffic(time.Now().Format("2006-01"))
+	accounts, traffic, err := s.store.AccountsWithTraffic(time.Now().Format("2006-01"))
 	if err != nil {
 		return nil, err
 	}

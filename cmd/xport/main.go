@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Kerberos255/X-port/internal/buildinfo"
+	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/migrate"
 	"github.com/Kerberos255/X-port/internal/panelpath"
@@ -125,6 +126,9 @@ func initDB(args []string) error {
 	user := fs.String("admin-user", "admin", "admin username")
 	listen := fs.String("listen", defaults.PanelListen, "initial panel listen address")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := auth.ValidateUsername(*user); err != nil {
 		return err
 	}
 	addr, port, err := panelpath.ParseListen(strings.TrimSpace(*listen))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/model"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -17,8 +18,8 @@ func ValidateBackupAdmins(admins []model.Admin) error {
 	}
 	seen := make(map[string]struct{}, len(admins))
 	for _, a := range admins {
-		if a.Username == "" || strings.TrimSpace(a.Username) != a.Username {
-			return errors.New("backup contains an invalid administrator name")
+		if err := auth.ValidateUsername(a.Username); err != nil {
+			return fmt.Errorf("backup contains an invalid administrator name: %w", err)
 		}
 		if _, ok := seen[a.Username]; ok {
 			return fmt.Errorf("backup contains duplicate administrator %q", a.Username)

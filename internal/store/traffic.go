@@ -1,11 +1,13 @@
 package store
 
 import (
- "context"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Kerberos255/X-port/internal/model"
 )
 
 const trafficCoverageKey = "traffic_history_since"
@@ -213,20 +215,35 @@ func counterDifference(current, previous int64) int64 {
 	return current - previous
 }
 
-func (s *Store) TrafficCoverage() (string, error) {
-	since, _, err := s.Setting(trafficCoverageKey)
-	return since, err
-}
-
 type AccountTrafficTotals struct {
 	MonthUp, MonthDown       int64
 	LifetimeUp, LifetimeDown int64
 }
 
-// AccountTraffic aggregates only recorded directions. Legacy combined totals
-// cannot be split and are retained separately in accounts.all_time_bytes.
-func (s *Store) AccountTraffic(month string) (map[int64]AccountTrafficTotals, error) {
-	rows, err := s.db.Query(`SELECT a.id,
+// AccountsWithTraffic returns the rows and their directional totals from one
+// SQLite snapshot. Legacy combined totals remain in Account.AllTimeBytes.
+func (s *Store) AccountsWithTraffic(month string) ([]model.Account, map[int64]AccountTrafficTotals, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	accounts, err := scanAccounts(tx.Query(allAccountsQuery))
+	if err != nil {
+		return nil, nil, err
+	}
+	traffic, err := accountTraffic(tx, month)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return accounts, traffic, nil
+}
+
+func accountTraffic(tx *sql.Tx, month string) (map[int64]AccountTrafficTotals, error) {
+	rows, err := tx.Query(`SELECT a.id,
 		SUM(CASE WHEN t.month=? THEN t.up_bytes-t.display_base_up ELSE 0 END),
 		SUM(CASE WHEN t.month=? THEN t.down_bytes-t.display_base_down ELSE 0 END),
 		SUM(t.up_bytes),SUM(t.down_bytes)
@@ -290,14 +307,6 @@ func (s *Store) ReadAccountTraffic(id int64, from, through string) (AccountTraff
 		}
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) AccountMonthlyTraffic(accountID int64, from, through string) ([]MonthlyTraffic, error) {
-	var key string
-	if err := s.db.QueryRow(`SELECT traffic_key FROM accounts WHERE id=?`, accountID).Scan(&key); err != nil {
-		return nil, err
-	}
-	return monthlyRows(s.db.Query(`SELECT '',month,up_bytes,down_bytes,display_base_up,display_base_down FROM account_monthly_traffic WHERE account_key=? AND month BETWEEN ? AND ? ORDER BY month DESC`, key, from, through))
 }
 
 const allMonthlyTrafficQuery = `SELECT account_key,month,up_bytes,down_bytes,display_base_up,display_base_down FROM account_monthly_traffic ORDER BY account_key,month`

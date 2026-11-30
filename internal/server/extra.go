@@ -190,8 +190,7 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	defer s.maintenanceMu.Unlock()
 	// A restore or credential update could revoke sessions while the body
 	// was being staged. Do not publish using an old session.
-	cookie, err := r.Cookie("xport_session")
-	if err != nil || !s.sessions.Valid(cookie.Value) {
+	if _, ok := s.sessionUsername(r); !ok {
 		writeError(w, http.StatusUnauthorized, "session expired during backup upload; sign in and retry")
 		return
 	}
