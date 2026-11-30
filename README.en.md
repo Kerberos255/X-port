@@ -73,8 +73,15 @@ This example uses a direct **VLESS + RAW + REALITY (Vision)** connection. You do
    Once the panel opens, sign in with the admin username (default: `admin`) and the password you set during installation.
 
 2. **Create an account.** In **Accounts → New account** (账号 → 新增账号), enter a name and keep the suggested port and generated UUID. Select **VLESS**, **RAW**, **REALITY**, and Flow **`xtls-rprx-vision`**. Under **Advanced → REALITY** (高级 → REALITY), choose a reachable **target preset** (伪装目标模板). It fills in Target and Server Names; you don't need your own domain. Leave **Private Key** and **Short IDs** blank to generate them on creation. Select **Create and apply** (创建并应用).
+
+   <img src="docs/images/first-account-create.webp" width="560" alt="New account dialog with VLESS, RAW, REALITY and Vision selected, and the target preset under Advanced. The panel UI is in Chinese.">
+
 3. **Allow the account port.** Allow inbound **TCP** on the account's port in the VPS firewall and, if applicable, the cloud security group. Do not expose the panel port `8080` for client access.
 4. **Import and test.** Open **Share** (分享) on the account row and in **Server hostname / IP** (服务器域名 / IP), enter the **public VPS IP or hostname reachable by the client**, not the SSH tunnel's `127.0.0.1` or the REALITY Target. Select **Refresh** (刷新) to update the link, then **Copy link** (复制链接). Import it into a client that supports REALITY (such as v2rayN) and test connectivity. Keep the link and QR code private: they contain account credentials.
+
+   <img src="docs/images/first-account-share.webp" width="560" alt="Share dialog showing the server hostname or IP, QR code, Copy link and Refresh buttons. The panel UI is in Chinese.">
+
+   The screenshot uses `192.0.2.10` as an example. Replace it with the address of your VPS.
 
 ## Important notes
 
