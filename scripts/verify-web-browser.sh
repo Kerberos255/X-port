@@ -399,6 +399,8 @@ cat > "$TMP/__mock.js" <<'JS'
       available:globalThis.__mockXrayAvailable
     })
     if (path === '/api/xray/update' && method === 'POST') {
+      if (JSON.parse(init.body||'{}').expectedVersion !== globalThis.__mockXrayLatest)
+        return json({error:'update target changed; check for updates and confirm again'},409)
       globalThis.__mockXrayVersion=globalThis.__mockXrayLatest
       globalThis.__mockXrayAvailable=false
       return json({current:globalThis.__mockXrayVersion})
@@ -413,6 +415,8 @@ cat > "$TMP/__mock.js" <<'JS'
       available:globalThis.__mockGeodataAvailable
     })
     if (path === '/api/xray/geodata' && method === 'POST') {
+      if (JSON.parse(init.body||'{}').expectedVersion !== globalThis.__mockGeodataLatest)
+        return json({error:'update target changed; check for updates and confirm again'},409)
       globalThis.__mockGeodataCurrent=globalThis.__mockGeodataLatest
       globalThis.__mockGeodataAvailable=false
       return json({current:globalThis.__mockGeodataCurrent})

@@ -26,6 +26,7 @@ import (
 	"github.com/Kerberos255/X-port/internal/accountcfg"
 	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/buildinfo"
+ "github.com/Kerberos255/X-port/internal/releaseversion"
 	"github.com/Kerberos255/X-port/internal/service"
 	"github.com/Kerberos255/X-port/internal/store"
 	sysinfo "github.com/Kerberos255/X-port/internal/system"
@@ -502,14 +503,30 @@ func (s *Server) updateXray(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "updater not configured")
 		return
 	}
-	ctx, c := contextWithTimeout(r, 2*time.Minute)
-	defer c()
-	info, e := s.updater.Update(ctx)
-	if e != nil {
-		writeError(w, 502, e.Error())
-		return
-	}
+ var in updateRequest
+ if !readUpdateRequest(w, r, &in) { return }
+ ctx, cancel := contextWithTimeout(r, 2*time.Minute)
+ defer cancel()
+ info, err := s.updater.UpdateExpected(ctx, in.ExpectedVersion)
+ if err != nil { writeUpdateError(w, err); return }
 	writeJSON(w, 200, info)
+}
+
+type updateRequest struct {
+ ExpectedVersion string `json:"expectedVersion"`
+ OperationID string `json:"operationId,omitempty"`
+}
+
+func readUpdateRequest(w http.ResponseWriter, r *http.Request, in *updateRequest) bool {
+ if r.ContentLength != 0 && decodeJSONLimit(w, r, in, 4096) != nil { return false }
+ if len(in.ExpectedVersion) > 128 { writeError(w, http.StatusBadRequest, "invalid expected update version"); return false }
+ return true
+}
+
+func writeUpdateError(w http.ResponseWriter, err error) {
+ status := http.StatusBadGateway
+ if errors.Is(err, releaseversion.ErrTargetChanged) { status = http.StatusConflict }
+ writeError(w, status, err.Error())
 }
 
 func pathID(r *http.Request) (int64, error) { return strconv.ParseInt(r.PathValue("id"), 10, 64) }

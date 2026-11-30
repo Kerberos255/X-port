@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kerberos255/X-port/internal/accountcfg"
 	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/model"
 	"github.com/Kerberos255/X-port/internal/service"
@@ -57,7 +58,7 @@ func TestRestoreUnconfirmedRollbackRequiresNewLogin(t *testing.T) {
 }
 
 func TestRestorePanelPreflightPreservesCheckpointAndSession(t *testing.T) {
-	for _, name := range []string{"occupied", "missing certificate", "pending API collision", "invalid address", "CLI override"} {
+	for _, name := range []string{"occupied", "missing certificate", "pending API collision", "invalid address", "CLI override", "saved API collision under CLI override", "saved account collision under CLI override"} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := newSecurityTestServer(t)
 			listen := func() net.Listener {
@@ -87,6 +88,19 @@ func TestRestorePanelPreflightPreservesCheckpointAndSession(t *testing.T) {
 				if name == "CLI override" {
 					opts.PanelListenOverride = addr
 					want = http.StatusOK
+				}
+			case "saved API collision under CLI override", "saved account collision under CLI override":
+				opts.PanelListenOverride = addr
+				snapshot.Settings["panel_listen"] = occupied.Addr().String()
+				if name == "saved API collision under CLI override" {
+					snapshot.Settings["xray_api_port"] = port
+				} else {
+					a, err := accountcfg.New(accountcfg.Input{Name: "fixture", Port: occupied.Addr().(*net.TCPAddr).Port, Protocol: "vless", Security: "none"}, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					a.ID = 1
+					snapshot.Accounts = []model.Account{a}
 				}
 			case "missing certificate":
 				snapshot.Settings["panel_cert_file"] = filepath.Join(opts.DataDir, "no-cert")

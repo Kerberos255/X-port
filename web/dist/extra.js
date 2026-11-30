@@ -55,7 +55,7 @@ async function updateGeodata(){
   const result=await XportOperation.run({
    title:'正在更新 GeoData',detail:'替换规则文件并验证 Xray 启动状态',
    perform:()=>applyConfirmedMutationV3(
-    ()=>api('/api/xray/geodata',{method:'POST',body:'{}'}),
+    ()=>api('/api/xray/geodata',{method:'POST',body:JSON.stringify({expectedVersion:target})}),
     async()=>{
      const d=await api('/api/xray/geodata')
      return Boolean(target&&String(d.current)===target)
@@ -147,7 +147,7 @@ async function updateXray(){
   await XportOperation.run({
    title:'正在更新 Xray',detail:'下载核心、校验并确认运行版本',
    perform:()=>applyConfirmedMutationV3(
-    ()=>api('/api/xray/update',{method:'POST',body:'{}'}),
+    ()=>api('/api/xray/update',{method:'POST',body:JSON.stringify({expectedVersion:target})}),
     async()=>{
      const d=await api('/api/overview')
      return Boolean(d?.system?.xrayActive&&
@@ -265,9 +265,10 @@ async function updateXport(){
    return
   }
  }catch(err){toast('无法确认防火墙待处理状态：'+err.message,true);return}
+ const target=String(xportSelfUpdate.latest||'')
  if(!await XportOperation.ask({
   title:'确认更新 X-port',
-  detail:'将 X-port 从 '+xportSelfUpdate.current+' 更新到 '+xportSelfUpdate.latest+'？\n面板将保持进度弹窗，直到新版本启动并自动刷新；未保存的输入会被放弃。更新失败会恢复旧版本。',
+  detail:'将 X-port 从 '+xportSelfUpdate.current+' 更新到 '+target+'？\n面板将保持进度弹窗，直到新版本启动并自动刷新；未保存的输入会被放弃。更新失败会恢复旧版本。',
   confirmText:'确认更新'
  }))return
  const button=$('#do-xport-update')
@@ -282,13 +283,13 @@ async function updateXport(){
     const bytes=globalThis.crypto?.getRandomValues?.(new Uint8Array(16))
     const operationId=bytes?Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''):''
     let response
-    try{response=await api('/api/xport/update',{method:'POST',body:JSON.stringify({operationId})})}
+    try{response=await api('/api/xport/update',{method:'POST',body:JSON.stringify({operationId,expectedVersion:target})})}
     catch(err){
      if(!isTransientNetworkErrorV3(err))throw err
      // The binary may have been staged even though the HTTP response was
      // interrupted by the server restart. Verify only; do not submit again.
      XportOperation.setStage('连接暂时中断，正在等待目标版本启动并恢复连接…')
-     await window.XportVersionMonitor.waitFor(xportSelfUpdate.latest,{mode:'update',operationId})
+     await window.XportVersionMonitor.waitFor(target,{mode:'update',operationId})
      return {scheduled:true,recovered:true}
     }
     const info=response?.update||response
@@ -297,7 +298,7 @@ async function updateXport(){
     if(response?.scheduled!==true&&!alreadyLatest)
      throw uncertainMutationV3('服务器未明确确认安排更新或已经是最新版本，请核对状态，不要重复提交')
     if(response.scheduled){
-     if(!info?.latest)throw new Error('无法识别本次更新的目标版本，请核对面板状态')
+     if(String(info?.latest||'')!==target)throw new Error('本次更新的目标版本与确认不一致，请核对面板状态')
      await window.XportVersionMonitor.waitFor(info.latest,{mode:'update',operationId:response.operationId||'',requireOutcome:Boolean(response.operationId)})
     }
     return response

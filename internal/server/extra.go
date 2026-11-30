@@ -95,8 +95,11 @@ func (s *Server) updateGeodata(w http.ResponseWriter, r *http.Request) {
 	if !s.acquireMaintenance(w) { return }
 	defer s.maintenanceMu.Unlock()
 	if s.updater == nil { writeError(w, 503, "updater not configured"); return }
-	ctx, cancel := contextWithTimeout(r, 2*time.Minute); defer cancel()
-	info, err := s.updater.UpdateGeodata(ctx); if err != nil { writeError(w, 502, err.Error()); return }
+ var in updateRequest
+ if !readUpdateRequest(w, r, &in) { return }
+ ctx, cancel := contextWithTimeout(r, 2*time.Minute); defer cancel()
+ info, err := s.updater.UpdateGeodataExpected(ctx, in.ExpectedVersion)
+ if err != nil { writeUpdateError(w, err); return }
 	writeJSON(w, 200, info)
 }
 
@@ -255,8 +258,8 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var req struct { OperationID string `json:"operationId"` }
-	if r.ContentLength != 0 && decodeJSON(w, r, &req) != nil { return }
+	var req updateRequest
+	if !readUpdateRequest(w, r, &req) { return }
 	if req.OperationID == "" { req.OperationID = newPanelUpdateID() }
 	if !validPanelUpdateID(req.OperationID) {
 		writeError(w, http.StatusBadRequest, "invalid panel update operation ID")
@@ -267,8 +270,8 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) {
 	if pending{writeError(w,409,"confirm or restore pending firewall changes before updating X-port");return}
 	u, err := panelSelfUpdater(); if err != nil { writeError(w, 500, err.Error()); return }
 	ctx, cancel := contextWithTimeout(r, 2*time.Minute); defer cancel()
-	info, prepared, err := u.Prepare(ctx)
-	if err != nil { writeError(w, 502, err.Error()); return }
+	info, prepared, err := u.PrepareExpected(ctx, req.ExpectedVersion)
+	if err != nil { writeUpdateError(w, err); return }
 	if prepared == nil { writeJSON(w, 200, info); return }
 	armed := false
 	defer func() { if !armed { prepared.Discard() } }()

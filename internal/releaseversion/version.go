@@ -2,6 +2,7 @@
 package releaseversion
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,4 +63,17 @@ func NewerStable(current, candidate string) (bool, error) {
 		}
 	}
 	return old.prerelease, nil
+}
+
+// ErrTargetChanged means the release no longer matches the operator's confirmation.
+var ErrTargetChanged = errors.New("update target changed; check for updates and confirm again")
+
+// RequireExpected compares exact release tags (allowing the display prefix v).
+// An empty expected version preserves the latest-version API for CLI/older clients.
+func RequireExpected(expected, latest string) error {
+	normalize := func(s string) string { return strings.TrimPrefix(strings.TrimSpace(s), "v") }
+	if expected != "" && normalize(expected) != normalize(latest) {
+		return ErrTargetChanged
+	}
+	return nil
 }

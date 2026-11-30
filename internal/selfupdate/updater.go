@@ -78,8 +78,14 @@ func (p *PreparedUpdate) Discard() { _ = os.RemoveAll(filepath.Dir(p.Candidate))
 func (p *PreparedUpdate) Arm() error { return os.Rename(p.Candidate, p.Candidate+".ready") }
 
 func (u *Updater) Prepare(ctx context.Context) (Info, *PreparedUpdate, error) {
+ return u.PrepareExpected(ctx, "")
+}
+
+func (u *Updater) PrepareExpected(ctx context.Context, expected string) (Info, *PreparedUpdate, error) {
 	info, asset, err := u.Check(ctx)
 	if err != nil { return Info{}, nil, err }
+ if err := releaseversion.RequireExpected(expected, info.Latest); err != nil { return Info{}, nil, err }
+
 	if !info.Available { return info, nil, nil }
 	if asset.Size <= 0 || asset.Size > 64<<20 { return Info{}, nil, fmt.Errorf("unexpected X-port asset size %d", asset.Size) }
 	if strings.TrimSpace(u.BinaryPath) == "" { return Info{}, nil, errors.New("X-port binary path is not configured") }

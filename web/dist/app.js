@@ -3,7 +3,7 @@ const $$=(s,r=document)=>[...r.querySelectorAll(s)]
 const state={accounts:[],overview:null,update:null,networkSample:null,networkHistory:[],page:'overview'}
 const protocols=['vless','vmess','trojan','shadowsocks','socks','http']
 const LOG_LINES=300
-let logService='xray',logRequest=0
+let logService='xray',logRequest=0,overviewRequest=0,overviewPollBusy=false
 
 function fmtBytes(n,rate=false){n=Number(n||0);const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}const d=n>=100||i===0?0:n>=10?1:2;return `${n.toFixed(d)} ${u[i]}${rate?'/s':''}`}
 function fmtPercent(a,b){return b?Math.round(Number(a)/Number(b)*100):0}
@@ -40,7 +40,7 @@ function overviewPollingActive(){return !document.hidden&&!$('#app').classList.c
 function bind(){
  $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const out=$('#login-error');out.classList.add('hidden');try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('#login-user').value,password:$('#login-pass').value})});$('#login-pass').value='';if(await loadOverview())showApp()}catch(x){out.textContent=x.message;out.classList.remove('hidden')}})
  $$('#nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)))
- $('#refresh-overview').onclick=()=>loadOverview(true)
+ $('#refresh-overview').onclick=()=>loadOverview(true).catch(()=>{})
  $('#add-account').onclick=()=>void openAccountModalV3()
  $('#modal-close').onclick=closeModal
  $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()})
@@ -50,12 +50,17 @@ function bind(){
   if(b.dataset.logService!==logService)void loadLogs(b.dataset.logService)
  })
  $('#create-backup').onclick=createBackup
- setInterval(()=>{if(overviewPollingActive())void loadOverview(false,true)},10000)
- document.addEventListener('visibilitychange',()=>{if(overviewPollingActive())void loadOverview(false,true)})
+ setInterval(pollOverview,10000)
+ document.addEventListener('visibilitychange',pollOverview)
 }
-function switchPage(page){const changed=state.page!==page;state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed)window.scrollTo(0,0);if(page==='accounts')void loadAccounts();if(page==='overview'||page==='xray')void loadOverview();if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
+function switchPage(page){const changed=state.page!==page;state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed)window.scrollTo(0,0);if(page==='accounts')void loadAccounts();if(page==='overview'||page==='xray')void loadOverview().catch(()=>{});if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
 
-async function loadOverview(manual=false,silent=false){try{const d=await api('/api/overview'),now=Date.now(),sys=d.system||{},prev=state.networkSample;state.overview=d;state.networkSample={t:now,rx:Number(sys.networkRx||0),tx:Number(sys.networkTx||0)};$('#hostname').textContent=sys.hostname||'Linux node';$('#uptime-days').textContent=Math.floor(Number(sys.uptimeSeconds||0)/86400);$('#uptime-text').textContent=fmtUptime(sys.uptimeSeconds);$('#server-os').textContent=`${sys.os||'Linux'} · ${d.accounts?.enabled||0} 个独立监听端口`;$('#cpu').textContent=`${Number(sys.cpuPercent||0).toFixed(1)}%`;$('#load').textContent=`load ${Number(sys.load1||0).toFixed(2)}`;$('#memory').textContent=`${fmtPercent(sys.memoryUsed,sys.memoryTotal)}%`;$('#memory-detail').textContent=`${fmtBytes(sys.memoryUsed)} / ${fmtBytes(sys.memoryTotal)}`;$('#disk').textContent=`${fmtPercent(sys.diskUsed,sys.diskTotal)}%`;$('#disk-detail').textContent=`${fmtBytes(sys.diskUsed)} / ${fmtBytes(sys.diskTotal)}`;$('#listeners').textContent=d.accounts?.enabled??0;$('#xray-version').textContent=formatXrayVersion(sys.xrayVersion);$('#xport-version').textContent=d.xportVersion||'—';$('#xray-desc').textContent=`代理核心 · ${d.accounts?.enabled||0} 个 inbound`;setServiceStatus(Boolean(sys.xrayActive));renderOverviewFacts(sys);window.renderStatusGauges?.(sys);if(prev){const sec=Math.max(.2,(now-prev.t)/1000),rx=Math.max(0,(Number(sys.networkRx||0)-prev.rx)/sec),tx=Math.max(0,(Number(sys.networkTx||0)-prev.tx)/sec);$('#rx-rate').textContent=fmtBytes(rx,true);$('#tx-rate').textContent=fmtBytes(tx,true);$('#traffic-total').textContent=fmtBytes(rx+tx,true);plotNetworkRate(rx+tx)}if(manual)toast('服务器状态已刷新');return true}catch(e){if(e.status===401){showLogin();return false}if(!silent)toast(e.message,true);throw e}}
+async function pollOverview(){
+ if(overviewPollBusy||!overviewPollingActive())return
+ overviewPollBusy=true
+ try{await loadOverview(false,true)}catch{}finally{overviewPollBusy=false}
+}
+async function loadOverview(manual=false,silent=false){const request=++overviewRequest;try{const d=await api('/api/overview');if(request!==overviewRequest)return true;const now=Date.now(),sys=d.system||{},prev=state.networkSample;state.overview=d;state.networkSample={t:now,rx:Number(sys.networkRx||0),tx:Number(sys.networkTx||0)};$('#hostname').textContent=sys.hostname||'Linux node';$('#uptime-days').textContent=Math.floor(Number(sys.uptimeSeconds||0)/86400);$('#uptime-text').textContent=fmtUptime(sys.uptimeSeconds);$('#server-os').textContent=`${sys.os||'Linux'} · ${d.accounts?.enabled||0} 个独立监听端口`;$('#cpu').textContent=`${Number(sys.cpuPercent||0).toFixed(1)}%`;$('#load').textContent=`load ${Number(sys.load1||0).toFixed(2)}`;$('#memory').textContent=`${fmtPercent(sys.memoryUsed,sys.memoryTotal)}%`;$('#memory-detail').textContent=`${fmtBytes(sys.memoryUsed)} / ${fmtBytes(sys.memoryTotal)}`;$('#disk').textContent=`${fmtPercent(sys.diskUsed,sys.diskTotal)}%`;$('#disk-detail').textContent=`${fmtBytes(sys.diskUsed)} / ${fmtBytes(sys.diskTotal)}`;$('#listeners').textContent=d.accounts?.enabled??0;$('#xray-version').textContent=formatXrayVersion(sys.xrayVersion);$('#xport-version').textContent=d.xportVersion||'—';$('#xray-desc').textContent=`代理核心 · ${d.accounts?.enabled||0} 个 inbound`;setServiceStatus(Boolean(sys.xrayActive));renderOverviewFacts(sys);window.renderStatusGauges?.(sys);if(prev){const sec=Math.max(.2,(now-prev.t)/1000),rx=Math.max(0,(Number(sys.networkRx||0)-prev.rx)/sec),tx=Math.max(0,(Number(sys.networkTx||0)-prev.tx)/sec);$('#rx-rate').textContent=fmtBytes(rx,true);$('#tx-rate').textContent=fmtBytes(tx,true);$('#traffic-total').textContent=fmtBytes(rx+tx,true);plotNetworkRate(rx+tx)}if(manual)toast('服务器状态已刷新');return true}catch(e){if(request===overviewRequest){if(e.status===401){showLogin();return false}if(!silent)toast(e.message,true)}throw e}}
 function plotNetworkRate(rate){
  const samples=state.networkHistory
  samples.push(Number.isFinite(rate)?Math.max(0,rate):0)
