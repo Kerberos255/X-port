@@ -288,17 +288,16 @@ function accountUsageV3(a){
  const sub=`累计 ${fmtBytes(a.allTimeBytes||0)}`
  return `<button type="button" class="usage-cell traffic-account account-hint" data-act="traffic" data-tooltip="查看月度流量" aria-label="${esc(a.name)} · 月度流量明细"><small>${quota?'配额'+(a.monthlyReset?' · 每月 1 日重置':''):'本月'}</small><b>${fmtBytes(quota?used:month)}${quota?` / ${fmtBytes(quota)}`:''}</b><span class="mini-bar" aria-hidden="true"${quota?'':' style="visibility:hidden"'}>${quota?`<i style="width:${pct}%"></i>`:''}</span><small>${sub}</small></button>`
 }
-async function openAccountTrafficV3(a){
- openModal(`<div class="modal-title"><span>TRAFFIC</span><h2>${esc(a.name)} · 月度流量统计</h2></div><div id="account-traffic-detail" role="status">正在读取…</div>`)
+async function openAccountTrafficV3(a,opener){
+ openModal(`<div class="modal-title"><span>TRAFFIC</span><h2>${esc(a.name)} · 月度流量统计</h2></div><div id="account-traffic-detail" role="status">正在读取…</div>`,opener)
  const target=$('#account-traffic-detail')
  try{
   const history=await api(`/api/accounts/${a.id}/traffic`)
   if(!target.isConnected)return
   target.removeAttribute('role')
   const current=history.months[0]
-  const monthTotal=Number(a.monthUpBytes||0)+Number(a.monthDownBytes||0)
   const rows=history.months.map((m,index)=>`<tr${index===0?' class="traffic-current"':''}><th scope="row"><span class="traffic-month">${esc(m.month)}${index===0?'<span class="traffic-month-badge">本月</span>':''}</span>${m.status==='partial'?'<small>自开始记录日起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3" class="traffic-unrecorded">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
-  target.innerHTML=`<dl class="traffic-detail-summary"><div><dt>本月消耗${current?` <span>(${esc(current.month)})</span>`:''}</dt><dd>${fmtBytes(monthTotal)}</dd></div><div><dt>历史累计</dt><dd>${fmtBytes(a.allTimeBytes||0)}</dd></div></dl>
+  target.innerHTML=`<dl class="traffic-detail-summary"><div><dt>本月消耗${current?` <span>(${esc(current.month)})</span>`:''}</dt><dd>${fmtBytes(history.monthTotal)}</dd></div><div><dt>历史累计</dt><dd>${fmtBytes(history.lifetimeTotal)}</dd></div></dl>
    <p class="muted traffic-history-note">自 ${esc(history.since)} 开始记录。重置本月流量不影响表中记录。</p>
    <div class="traffic-history-frame"><table class="traffic-history"><thead><tr><th scope="col">月份</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead><tbody>${rows}</tbody></table></div>
    <div class="form-actions"><button type="button" id="traffic-detail-close" class="btn ghost">关闭</button></div>`
@@ -333,7 +332,7 @@ function renderAccountsV3(){
  $$('.account-row').forEach(row=>row.onclick=e=>{
   const b=e.target.closest('button[data-act]');if(!b||b.disabled)return
   const id=Number(row.dataset.id),a=state.accounts.find(x=>x.id===id)
-  ;({edit:()=>openAccountModalV3(a),clone:()=>openCloneModal(id),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a),toggle:()=>toggleAccountV3(id,!a.enabled,b,a)})[b.dataset.act]?.()
+  ;({edit:()=>openAccountModalV3(a,b),clone:()=>openCloneModal(id,b),delete:()=>deleteAccountV3(id),share:()=>openShareModal(id,b),reset:()=>resetTrafficV3(id),traffic:()=>openAccountTrafficV3(a,b),toggle:()=>toggleAccountV3(id,!a.enabled,b,a)})[b.dataset.act]?.()
  })
 }
 
@@ -440,17 +439,11 @@ async function toggleAccountV3(id,enabled,button,account){
   if(!err.applied&&!err.uncertain)button.disabled=false
  }
 }
-async function openCloneModal(id){
+async function openCloneModal(id,opener){
  const a=state.accounts.find(x=>Number(x.id)===id)
  if(!a)return toast('源账号已不存在，请刷新列表',true)
- openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>新账号名<input name="name" value="${esc((a.name||'account')+' copy')}" required></label><label>新端口<input id="clone-port" name="port" type="number" min="1" max="65535" placeholder="正在随机分配…"></label><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`)
+ openModal(`<div class="modal-title"><span>CLONE ACCOUNT</span><h2>克隆 ${esc(a.name||'账号')}</h2></div><form id="clone-form" class="form-grid"><label>新账号名<input name="name" value="${esc((a.name||'account')+' copy')}" required></label><label>新端口<input id="clone-port" name="port" type="number" min="1" max="65535" placeholder="正在随机分配…"></label><div class="form-actions full"><button type="button" class="btn ghost" id="clone-cancel">取消</button><button class="btn primary" type="submit">克隆并应用</button></div></form>`,opener)
  $('#clone-cancel').onclick=closeModal
- const portInput=$('#clone-port')
- try{
-  const suggested=await api('/api/accounts/port-suggestion')
-  if(!$('#clone-form'))return
-  portInput.value=suggested.port||''
- }catch(err){toast(err.message,true)}
  $('#clone-form').onsubmit=async e=>{
   e.preventDefault()
   const form=e.currentTarget
@@ -492,6 +485,12 @@ async function openCloneModal(id){
    if(!err.applied&&!err.uncertain){button.disabled=false;button.textContent='克隆并应用';form.dataset.submitting='0'}
   }
  }
+ const portInput=$('#clone-port')
+ try{
+  const suggested=await api('/api/accounts/port-suggestion')
+  if(portInput.isConnected&&!portInput.value&&portInput.form.dataset.submitting!=='1')
+   portInput.value=suggested.port||''
+ }catch(err){if(portInput.isConnected)toast(err.message,true)}
 }
 
 async function resetTrafficV3(id){

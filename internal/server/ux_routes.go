@@ -177,5 +177,6 @@ func (s *Server) rollbackXray(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 502, err.Error())
 		return
 	}
+	s.xrayStatus.InvalidateVersion()
 	writeJSON(w, 200, info)
 }

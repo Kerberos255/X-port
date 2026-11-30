@@ -41,8 +41,9 @@ function bind(){
  $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const out=$('#login-error');out.classList.add('hidden');try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('#login-user').value,password:$('#login-pass').value})});$('#login-pass').value='';if(await loadOverview())showApp()}catch(x){out.textContent=x.message;out.classList.remove('hidden')}})
  $$('#nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)))
  $('#refresh-overview').onclick=()=>loadOverview(true).catch(()=>{})
- $('#add-account').onclick=()=>void openAccountModalV3()
+ $('#add-account').onclick=e=>void openAccountModalV3(null,e.currentTarget)
  $('#modal-close').onclick=closeModal
+ $('#modal').addEventListener('cancel',e=>{e.preventDefault();closeModal()})
  $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()})
  $('#restart-xray').onclick=restartXray
  $('#load-logs').onclick=loadLogs
@@ -100,13 +101,39 @@ function setServiceStatus(active){const a=$('#xray-status'),h=$('#health-xray');
 
 async function loadAccounts(){try{const d=await api('/api/accounts');state.accounts=d.accounts||[];renderAccountsV3()}catch(e){if(e.status===401)showLogin();else toast(e.message,true)}}
 
-function openModal(html){$('#modal-body').innerHTML=html;$('#modal').classList.remove('hidden')}
-function closeModal(){$('#modal').classList.add('hidden');$('#modal-body').innerHTML=''}
+let accountDialogReturnFocus
+function openModal(html,opener=document.activeElement){
+ const modal=$('#modal'),body=$('#modal-body')
+ const rowID=opener?.closest('.account-row')?.dataset.id,action=opener?.dataset.act
+ accountDialogReturnFocus=()=>{
+  const replacement=rowID&&action&&$(
+   `.account-row[data-id="${CSS.escape(rowID)}"] button[data-act="${CSS.escape(action)}"]`)
+  const target=opener?.isConnected?opener:(replacement||$('#add-account'))
+  target?.focus({preventScroll:true})
+ }
+ body.innerHTML=html
+ body.querySelector('.modal-title h2').id='account-dialog-title'
+ modal.append($('#toast'))
+ modal.classList.remove('hidden')
+ if(!modal.open)modal.showModal()
+ $('#modal-close').focus({preventScroll:true})
+}
+function closeModal(){
+ const modal=$('#modal')
+ if(!modal.open)return
+ modal.close()
+ modal.classList.add('hidden')
+ $('#modal-body').replaceChildren()
+ modal.after($('#toast'))
+ const restore=accountDialogReturnFocus
+ accountDialogReturnFocus=null
+ restore?.()
+}
 function option(v,label,current){return `<option value="${v}" ${current===v?'selected':''}>${label}</option>`}
-async function openShareModal(id){
+async function openShareModal(id,opener){
  const account=state.accounts.find(a=>Number(a.id)===Number(id))
  if(!account)return toast('账号不存在，请刷新列表后重试',true)
- openModal(`<div class="modal-title"><span>SHARE</span><h2>${esc(account.name)} · 分享</h2></div><div class="share-wrap"><div class="qr-box"><img id="share-qr" alt="QR code"></div><div class="share-side"><label>服务器域名 / IP<input id="share-host" value="${esc(location.hostname)}"></label><label>分享链接<textarea id="share-link" class="share-link" readonly></textarea></label><div class="button-row"><button id="copy-share" class="btn primary">复制链接</button><button id="reload-share" class="btn ghost">刷新</button></div></div></div>`)
+ openModal(`<div class="modal-title"><span>SHARE</span><h2>${esc(account.name)} · 分享</h2></div><div class="share-wrap"><div class="qr-box"><img id="share-qr" alt="QR code"></div><div class="share-side"><label>服务器域名 / IP<input id="share-host" value="${esc(location.hostname)}"></label><label>分享链接<textarea id="share-link" class="share-link" readonly></textarea></label><div class="button-row"><button id="copy-share" class="btn primary">复制链接</button><button id="reload-share" class="btn ghost">刷新</button></div></div></div>`,opener)
  let requestID=0
  async function refresh(){
   const host=$('#share-host')?.value.trim()||'',idNow=++requestID

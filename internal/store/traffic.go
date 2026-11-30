@@ -248,10 +248,48 @@ func (s *Store) AccountTraffic(month string) (map[int64]AccountTrafficTotals, er
 	return out, rows.Err()
 }
 
-func (s *Store) AccountCreatedAt(accountID int64) (int64, error) {
-	var createdAt int64
-	err := s.db.QueryRow(`SELECT created_at FROM accounts WHERE id=?`, accountID).Scan(&createdAt)
-	return createdAt, err
+// AccountTrafficSnapshot reads the lifetime counter, coverage and raw monthly
+// ledger together, including when another process commits a traffic sample.
+type AccountTrafficSnapshot struct {
+	CreatedAt int64
+	Lifetime  int64
+	Since     string
+	Months    []MonthlyTraffic
+}
+
+func (s *Store) ReadAccountTraffic(id int64, from, through string) (AccountTrafficSnapshot, error) {
+	rows, err := s.db.Query(`SELECT a.created_at, a.all_time_bytes,
+		COALESCE((SELECT value FROM settings WHERE key=?), ''),
+		COALESCE(t.month, ''), COALESCE(t.up_bytes, 0), COALESCE(t.down_bytes, 0),
+		COALESCE(t.display_base_up, 0), COALESCE(t.display_base_down, 0)
+		FROM accounts a LEFT JOIN account_monthly_traffic t
+			ON t.account_key=a.traffic_key AND t.month BETWEEN ? AND ?
+		WHERE a.id=? ORDER BY t.month DESC`, trafficCoverageKey, from, through, id)
+	if err != nil {
+		return AccountTrafficSnapshot{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return AccountTrafficSnapshot{}, err
+		}
+		return AccountTrafficSnapshot{}, sql.ErrNoRows
+	}
+	var out AccountTrafficSnapshot
+	for {
+		var month MonthlyTraffic
+		if err := rows.Scan(&out.CreatedAt, &out.Lifetime, &out.Since,
+			&month.Month, &month.Up, &month.Down, &month.DisplayBaseUp, &month.DisplayBaseDown); err != nil {
+			return AccountTrafficSnapshot{}, err
+		}
+		if month.Month != "" {
+			out.Months = append(out.Months, month)
+		}
+		if !rows.Next() {
+			break
+		}
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) AccountMonthlyTraffic(accountID int64, from, through string) ([]MonthlyTraffic, error) {

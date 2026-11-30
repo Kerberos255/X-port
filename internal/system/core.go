@@ -23,6 +23,16 @@ func NewCoreStatus(binary, unit string, statsAddr func() string) *CoreStatus {
 	return &CoreStatus{binary: binary, unit: unit, statsAddr: statsAddr}
 }
 
+// InvalidateVersion forces the next status read to probe the replaced binary.
+func (s *CoreStatus) InvalidateVersion() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version, s.expires = "", time.Time{}
+}
+
 func (s *CoreStatus) Read(ctx context.Context) (bool, string) {
 	activeCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()

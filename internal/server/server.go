@@ -509,6 +509,7 @@ func (s *Server) updateXray(w http.ResponseWriter, r *http.Request) {
  defer cancel()
  info, err := s.updater.UpdateExpected(ctx, in.ExpectedVersion)
  if err != nil { writeUpdateError(w, err); return }
+	s.xrayStatus.InvalidateVersion()
 	writeJSON(w, 200, info)
 }
 
