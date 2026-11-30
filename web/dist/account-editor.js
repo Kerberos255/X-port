@@ -224,7 +224,7 @@ function accountSaveMatchesV3(body,saved,id,{privateFields=false}={}){
   ['password','serverPassword'].every(k=>!body[k]||saved[k]===body[k])
  )
 }
-async function openAccountModalV3(a=null){
+async function openAccountModalV3(a=null,opener){
  let full=a||{}
  if(a?.id){
   try{
@@ -237,7 +237,7 @@ async function openAccountModalV3(a=null){
   try{const d=await api('/api/accounts/port-suggestion');full={...full,port:d.port,_portMin:d.min,_portMax:d.max};xportPortRangeV6={min:d.min,max:d.max}}
   catch{try{const d=await api('/api/settings');xportPortRangeV6={min:Number(d.portMin)||20000,max:Number(d.portMax)||60000};full={...full,_portMin:xportPortRangeV6.min,_portMax:xportPortRangeV6.max}}catch{}}
  }
- openModal(accountFormHTML(full));if(full.id&&!full.editable)return
+ openModal(accountFormHTML(full),opener);if(full.id&&!full.editable)return
  $('#cancel-form').onclick=closeModal
  bindAccountQuotaV6($('#account-form'))
  refreshProtocolFields(full)

@@ -231,7 +231,7 @@ cat > "$TMP/__mock.js" <<'JS'
       return json(account)
     }
     if (path === '/api/accounts/1/traffic' && method === 'GET')
-      return json({since:'2026-11-14',months:[{month:'2026-11',up:123,down:234,status:'partial'},{month:'2026-10',up:0,down:0,status:'unrecorded'}]})
+      return json({since:'2026-11-14',monthTotal:globalThis.__mockAccountResetCalls?0:23,lifetimeTotal:990,months:[{month:'2026-11',up:123,down:234,status:'partial'},{month:'2026-10',up:0,down:0,status:'unrecorded'}]})
     if (path === '/api/accounts/1' && method === 'GET') return json(account)
     if (path === '/api/accounts/2' && method === 'PUT') {
       if(globalThis.__mockEditMaintenanceBusy>0){
@@ -705,21 +705,27 @@ cat > "$TMP/__driver.js" <<'JS'
          trafficButton.dataset.tooltip!=='查看月度流量'||editButton.dataset.tooltip!=='编辑账号')
         throw new Error('traffic and edit controls should use one tooltip style')
       async function checkTrafficDetail(monthTotal){
-        document.querySelector('.traffic-account').click()
+        const opener=document.querySelector('.traffic-account')
+        opener.focus()
+        opener.click()
         await waitForTextContains('#account-traffic-detail','未记录')
+        const modal=document.querySelector('#modal')
+        const heading=document.getElementById(modal.getAttribute('aria-labelledby'))
+        if(!modal.matches(':modal')||!modal.contains(document.activeElement)||!heading?.textContent.includes('月度流量统计'))
+          throw new Error('account dialogs must open as named native modals with focus inside')
         const detail=document.querySelector('#account-traffic-detail')
         if(!detail.textContent.includes('自开始记录日起')||
            detail.querySelector('.traffic-unrecorded')?.getAttribute('colspan')!=='3'||
            detail.querySelector('.traffic-month-badge')?.textContent!=='本月'||
            detail.querySelector('.traffic-current td:last-child')?.textContent!=='357 B'||
-           [...detail.querySelectorAll('.traffic-detail-summary dd')].map(x=>x.textContent).join()!==monthTotal+',890 B'||
+           [...detail.querySelectorAll('.traffic-detail-summary dd')].map(x=>x.textContent).join()!==monthTotal+',990 B'||
            detail.querySelector('canvas,svg,[class*="trend"]'))
           throw new Error('history summary must preserve monthly display, lifetime and the raw ledger')
         detail.querySelector('#traffic-detail-close').click()
-        if(!document.querySelector('#modal').classList.contains('hidden'))
-          throw new Error('traffic modal footer must close the dialog')
+        if(modal.open||!modal.classList.contains('hidden')||document.activeElement!==opener)
+          throw new Error('traffic modal footer must close and restore focus to the opener')
       }
-      await checkTrafficDetail('357 B')
+      await checkTrafficDetail('23 B')
       const monthResetBefore=globalThis.__mockAccountResetCalls
       document.querySelector('.account-row [data-act="reset"]').click()
       await new Promise(resolve=>setTimeout(resolve,60))
