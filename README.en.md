@@ -66,9 +66,11 @@ See [terminal manager documentation](docs/terminal-manager.md) and the [latest r
 
 This example uses a direct **VLESS + RAW + REALITY (Vision)** connection. You do not need to edit Xray JSON.
 
-1. **Open the panel in your browser.** Use your existing panel URL if you have one, such as a configured HTTPS address. If the browser is running on the server, a fresh install is available at `http://127.0.0.1:8080/` by default. Sign in with the admin username (default: `admin`) and the password you set during installation.
+1. **Open the panel in your browser.** If you've set up a public HTTPS URL for the panel, open it directly. A fresh install serves `http://127.0.0.1:8080/` on the server itself, so `PUBLIC_IP:8080` won't work from your computer.
 
-   If the panel still listens only on the VPS itself and you're accessing it from another computer, run `ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@VPS_IP` on that computer. Replace the SSH username and VPS address. No output after signing in is normal. Leave the terminal open and visit `http://127.0.0.1:8080/` in your browser.
+   If you haven't set up HTTPS and the panel still uses the default listen address, run `ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@VPS_IP` on your computer. Replace only the SSH username and VPS address at the end. Leave the panel's listen address unchanged. No output after SSH authentication is normal. Keep the terminal open and visit `http://127.0.0.1:8080/` in your browser.
+
+   Once the panel opens, sign in with the admin username (default: `admin`) and the password you set during installation.
 
 2. **Create an account.** In **Accounts → New account** (账号 → 新增账号), enter a name and keep the suggested port and generated UUID. Select **VLESS**, **RAW**, **REALITY**, and Flow **`xtls-rprx-vision`**. Under **Advanced → REALITY** (高级 → REALITY), choose a reachable **target preset** (伪装目标模板). It fills in Target and Server Names; you don't need your own domain. Leave **Private Key** and **Short IDs** blank to generate them on creation. Select **Create and apply** (创建并应用).
 3. **Allow the account port.** Allow inbound **TCP** on the account's port in the VPS firewall and, if applicable, the cloud security group. Do not expose the panel port `8080` for client access.
