@@ -2,11 +2,7 @@ package xray
 
 import (
 	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,11 +28,17 @@ func (u *Updater) CheckGeodata(ctx context.Context) (GeodataInfo, ReleaseAsset, 
 		current = strings.TrimSpace(string(b))
 	}
 	available, err := releaseversion.NewerStable(current, latest)
-	if err != nil { return GeodataInfo{}, ReleaseAsset{}, err }
+	if err != nil {
+		return GeodataInfo{}, ReleaseAsset{}, err
+	}
 	return GeodataInfo{Current: current, Latest: latest, Available: available, Asset: asset.Name}, asset, nil
 }
 
 func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
+	return u.UpdateGeodataExpected(ctx, "")
+}
+
+func (u *Updater) UpdateGeodataExpected(ctx context.Context, expected string) (GeodataInfo, error) {
 	files, _, err := u.openMaintenance(true)
 	if err != nil {
 		return GeodataInfo{}, err
@@ -46,6 +48,10 @@ func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
 	if err != nil {
 		return GeodataInfo{}, err
 	}
+	if err := releaseversion.RequireExpected(expected, info.Latest); err != nil {
+		return GeodataInfo{}, err
+	}
+
 	if !info.Available {
 		return info, nil
 	}
@@ -107,38 +113,4 @@ func (u *Updater) UpdateGeodata(ctx context.Context) (GeodataInfo, error) {
 
 func (u *Updater) geodataMarker() string {
 	return filepath.Join(filepath.Dir(u.BinaryPath), ".xport-geodata-version")
-}
-
-func (u *Updater) downloadAsset(ctx context.Context, asset ReleaseAsset, dst string) error {
-	client := u.client()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
-	req.Header.Set("User-Agent", "X-port/0.1")
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download Xray asset: HTTP %d", resp.StatusCode)
-	}
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 128<<20+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n > 128<<20 {
-		return errors.New("Xray release exceeds download limit")
-	}
-	if err := verifyDigest(asset.Digest, h.Sum(nil)); err != nil {
-		return err
-	}
-	return nil
 }

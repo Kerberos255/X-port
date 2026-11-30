@@ -377,29 +377,24 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	oldAPI := s.effectiveXrayAPIPort()
 	configuredAPI := settingIntServer(s.store, "xray_api_port", defaults.XrayAPIPort)
-	if ((in.PanelListen != effectivePanel || in.XrayAPIPort != oldAPI) && panelPort == in.XrayAPIPort) ||
-		(s.xrayAPIPortOverride != 0 && in.PanelListen != oldPanel && panelPort == configuredAPI) {
-		writeError(w, 409, "panel listen port conflicts with the Xray API port")
-		return
-	}
-	probe, err := s.probePanelListen(r.Context(), in.PanelListen)
-	if err != nil { writeError(w, 409, err.Error()); return }
-	if probe != nil { defer probe.Close() }
-	accounts, err := s.store.Accounts()
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	for _, a := range accounts {
-		if in.PanelListen != effectivePanel && a.Port == panelPort {
-			writeError(w, 409, fmt.Sprintf("panel listen port conflicts with account %q", a.Name))
-			return
-		}
-		if a.Port == in.XrayAPIPort {
-			writeError(w, 400, fmt.Sprintf("Xray API port conflicts with account %q", a.Name))
-			return
-		}
-	}
+ accounts, err := s.store.Accounts()
+ if err != nil { writeError(w, 500, err.Error()); return }
+ var overridePanelPort int
+ if s.panelListenOverride != "" {
+  _, overridePanelPort, err = panelpath.ParseListen(s.panelListenOverride)
+  if err != nil { writeError(w, 400, err.Error()); return }
+ }
+ apiPorts := []int{in.XrayAPIPort}
+ if s.xrayAPIPortOverride != 0 { apiPorts = append(apiPorts, configuredAPI) }
+ if err := panelpath.ValidatePortConflicts(accounts, []int{panelPort, overridePanelPort}, apiPorts); err != nil {
+  status := http.StatusConflict
+  if errors.Is(err, panelpath.ErrAPIPortConflict) { status = http.StatusBadRequest }
+  writeError(w, status, err.Error())
+  return
+ }
+ probe, err := s.probePanelListen(r.Context(), in.PanelListen)
+ if err != nil { writeError(w, 409, err.Error()); return }
+ if probe != nil { defer probe.Close() }
 	newHash, adminChanging, status, err := s.settingsCredentialHash(currentUser, in.AdminUsername, in.CurrentPassword, in.NewPassword)
 	if err != nil {
 		writeError(w, status, err.Error())

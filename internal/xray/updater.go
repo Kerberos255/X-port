@@ -75,7 +75,9 @@ func (u *Updater) Check(ctx context.Context) (UpdateInfo, ReleaseAsset, error) {
 	current := binaryVersion(u.BinaryPath)
 	latest := strings.TrimPrefix(rel.Tag, "v")
 	available, err := releaseversion.NewerStable(current, latest)
-	if err != nil { return UpdateInfo{}, ReleaseAsset{}, err }
+	if err != nil {
+		return UpdateInfo{}, ReleaseAsset{}, err
+	}
 	return UpdateInfo{
 		Current:     current,
 		Latest:      latest,
@@ -168,6 +170,10 @@ func validateCoreConfig(binary, config, assets string) error {
 }
 
 func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
+	return u.UpdateExpected(ctx, "")
+}
+
+func (u *Updater) UpdateExpected(ctx context.Context, expected string) (UpdateInfo, error) {
 	files, _, err := u.openMaintenance(true)
 	if err != nil {
 		return UpdateInfo{}, err
@@ -175,6 +181,10 @@ func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
 	defer files.close()
 	info, asset, err := u.Check(ctx)
 	if err != nil {
+		return UpdateInfo{}, err
+	}
+
+	if err := releaseversion.RequireExpected(expected, info.Latest); err != nil {
 		return UpdateInfo{}, err
 	}
 
@@ -193,18 +203,6 @@ func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
 		return UpdateInfo{}, fmt.Errorf("unexpected release asset size %d", asset.Size)
 	}
 
-	client := u.client()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
-	req.Header.Set("User-Agent", "X-port/0.1")
-	resp, err := client.Do(req)
-	if err != nil {
-		return UpdateInfo{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return UpdateInfo{}, fmt.Errorf("download Xray: HTTP %d", resp.StatusCode)
-	}
-
 	tmpDir, err := os.MkdirTemp("", "xport-xray-update-*")
 	if err != nil {
 		return UpdateInfo{}, err
@@ -212,23 +210,7 @@ func (u *Updater) Update(ctx context.Context) (UpdateInfo, error) {
 	defer os.RemoveAll(tmpDir)
 
 	zipPath := filepath.Join(tmpDir, "xray.zip")
-	f, err := os.OpenFile(zipPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return UpdateInfo{}, err
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 128<<20+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		return UpdateInfo{}, copyErr
-	}
-	if closeErr != nil {
-		return UpdateInfo{}, closeErr
-	}
-	if n > 128<<20 {
-		return UpdateInfo{}, errors.New("Xray release exceeds download limit")
-	}
-	if err := verifyDigest(asset.Digest, h.Sum(nil)); err != nil {
+	if err := u.downloadAsset(ctx, asset, zipPath); err != nil {
 		return UpdateInfo{}, err
 	}
 
@@ -489,4 +471,41 @@ func binaryVersion(path string) string {
 
 func normalizeVersion(v string) string {
 	return strings.TrimPrefix(strings.TrimSpace(v), "v")
+}
+
+func (u *Updater) downloadAsset(ctx context.Context, asset ReleaseAsset, dst string) error {
+	client := u.client()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "X-port/0.1")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download Xray asset: HTTP %d", resp.StatusCode)
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 128<<20+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n > 128<<20 {
+		return errors.New("Xray release exceeds download limit")
+	}
+	if err := verifyDigest(asset.Digest, h.Sum(nil)); err != nil {
+		return err
+	}
+	return nil
 }

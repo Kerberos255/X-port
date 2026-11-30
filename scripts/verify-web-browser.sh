@@ -399,6 +399,8 @@ cat > "$TMP/__mock.js" <<'JS'
       available:globalThis.__mockXrayAvailable
     })
     if (path === '/api/xray/update' && method === 'POST') {
+      if (JSON.parse(init.body||'{}').expectedVersion !== globalThis.__mockXrayLatest)
+        return json({error:'update target changed; check for updates and confirm again',code:'update_target_changed'},409)
       globalThis.__mockXrayVersion=globalThis.__mockXrayLatest
       globalThis.__mockXrayAvailable=false
       return json({current:globalThis.__mockXrayVersion})
@@ -413,6 +415,8 @@ cat > "$TMP/__mock.js" <<'JS'
       available:globalThis.__mockGeodataAvailable
     })
     if (path === '/api/xray/geodata' && method === 'POST') {
+      if (JSON.parse(init.body||'{}').expectedVersion !== globalThis.__mockGeodataLatest)
+        return json({error:'update target changed; check for updates and confirm again',code:'update_target_changed'},409)
       globalThis.__mockGeodataCurrent=globalThis.__mockGeodataLatest
       globalThis.__mockGeodataAvailable=false
       return json({current:globalThis.__mockGeodataCurrent})
@@ -1810,6 +1814,17 @@ cat > "$TMP/__driver.js" <<'JS'
         throw new Error('Xray restart did not submit exactly once')
       globalThis.__mockXrayAvailable=true
       await checkUpdate(false)
+      const beforeXrayVersion=globalThis.__mockXrayVersion
+      globalThis.__mockXrayLatest='test-newer'
+      await updateXray()
+      const refusedXrayVersion=document.querySelector('#toast').textContent
+      if(!refusedXrayVersion.includes('本次未开始下载。请重新检查更新。')||refusedXrayVersion.includes('未确认')||globalThis.__mockXrayVersion!==beforeXrayVersion)
+        throw new Error('XrayVersion stale confirmation must clearly refuse without installing')
+      await checkUpdate(false)
+      const latestXrayVersion=document.querySelector('#xray-page-update-latest').textContent
+      if(latestXrayVersion!=='vtest-newer')throw new Error('rechecking must expose the newly published version')
+      globalThis.__mockXrayLatest='test-next'
+      await checkUpdate(false)
       await updateXray()
       if(globalThis.__mockXrayVersion!=='test-next')
         throw new Error('Xray update did not confirm target running version')
@@ -1825,6 +1840,17 @@ cat > "$TMP/__driver.js" <<'JS'
       if(globalThis.__mockXrayVersion!=='test')
         throw new Error('Xray rollback did not confirm prior running version')
       globalThis.__mockGeodataAvailable=true
+      await checkGeodata(false)
+      const beforeGeodataCurrent=globalThis.__mockGeodataCurrent
+      globalThis.__mockGeodataLatest='test-newer'
+      await updateGeodata()
+      const refusedGeodataCurrent=document.querySelector('#toast').textContent
+      if(!refusedGeodataCurrent.includes('本次未开始下载。请重新检查更新。')||refusedGeodataCurrent.includes('未确认')||globalThis.__mockGeodataCurrent!==beforeGeodataCurrent)
+        throw new Error('GeodataCurrent stale confirmation must clearly refuse without installing')
+      await checkGeodata(false)
+      const latestGeodataCurrent=document.querySelector('#geodata-latest').textContent
+      if(latestGeodataCurrent!=='test-newer')throw new Error('rechecking must expose the newly published version')
+      globalThis.__mockGeodataLatest='test-next'
       await checkGeodata(false)
       await updateGeodata()
       if(globalThis.__mockGeodataCurrent!=='test-next')
