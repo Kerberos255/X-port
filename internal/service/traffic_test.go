@@ -52,3 +52,18 @@ func TestTrafficSummaryPreservesResetAndLifetime(t *testing.T) {
 	}
 	get(1, 30, 130, 1080)
 }
+
+func TestExistingMonthlyRecordIsNotHiddenByIncompleteCoverage(t *testing.T) {
+	st, snap := restoreFixture(t)
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.Local)
+	snap.Settings["traffic_history_since"] = now.Format(time.RFC3339)
+	snap.Accounts[0].TrafficKey = "documented"
+	snap.MonthlyTraffic = []store.MonthlyTraffic{{AccountKey: "documented", Month: "2026-10", Up: 45}}
+	if err := st.ReplaceSnapshot(snap); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewAccounts(st, nil).TrafficHistory(snap.Accounts[0].ID, now)
+	if err != nil || got.Months[1].Status != "partial" || got.Months[1].Up != 45 || got.Months[2].Status != "unrecorded" {
+		t.Fatalf("existing history hidden or missing months reported as zero: %+v %v", got, err)
+	}
+}

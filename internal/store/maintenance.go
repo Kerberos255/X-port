@@ -33,6 +33,7 @@ type Snapshot struct {
 	Admins    []model.Admin     `json:"admins"`
 	Settings  map[string]string `json:"settings"`
 	MonthlyTraffic []MonthlyTraffic `json:"monthlyTraffic,omitempty"`
+	ArchivedTraffic []ArchivedTraffic `json:"archivedTraffic,omitempty"`
 }
 
 func (s *Store) Admins() ([]model.Admin, error) {
@@ -97,12 +98,24 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	}
 	history, err := monthlyRows(tx.Query(allMonthlyTrafficQuery))
 	if err != nil { return Snapshot{}, err }
+	archived, err := snapshotArchivedTraffic(tx)
+	if err != nil { return Snapshot{}, err }
 	if err = tx.Commit(); err != nil { return Snapshot{}, err }
-	return Snapshot{Version: 1, CreatedAt: time.Now().UnixMilli(), Accounts: accounts, Admins: admins, Settings: settings, MonthlyTraffic: history}, nil
+	return Snapshot{Version: 1, CreatedAt: time.Now().UnixMilli(), Accounts: accounts, Admins: admins, Settings: settings, MonthlyTraffic: history, ArchivedTraffic: archived}, nil
 }
 
+// ReplaceSnapshot reinstates an internal checkpoint exactly, without aging it.
 func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
-	if err := ValidateBackupAdmins(snapshot.Admins); err != nil {
+	return s.replaceSnapshot(snapshot, time.Time{})
+}
+
+// RestoreSnapshot applies the retention policy within an external restore transaction.
+func (s *Store) RestoreSnapshot(snapshot Snapshot, now time.Time) error {
+	return s.replaceSnapshot(snapshot, now)
+}
+
+func (s *Store) replaceSnapshot(snapshot Snapshot, now time.Time) error {
+	if err := validateBackupAdmins(snapshot.Admins, !now.IsZero()); err != nil {
 		return err
 	}
 	tx, err := s.db.Begin()
@@ -131,6 +144,10 @@ func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
 		}
 	}
 	if err := restoreMonthlyTraffic(tx, snapshot.MonthlyTraffic); err != nil { return err }
+	if err := restoreArchivedTraffic(tx, snapshot.ArchivedTraffic); err != nil { return err }
+	if !now.IsZero() {
+		if err := compactTrafficHistory(tx, now); err != nil { return err }
+	}
 	return tx.Commit()
 }
 

@@ -24,7 +24,7 @@ func (s *Accounts) TrafficHistory(id int64, now time.Time) (TrafficHistory, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	head := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	snapshot, err := s.store.ReadAccountTraffic(id, head.AddDate(0, -11, 0).Format("2006-01"), head.Format("2006-01"))
+	snapshot, err := s.store.ReadAccountTraffic(id, store.FirstTrafficMonth(now).Format("2006-01"), head.Format("2006-01"))
 	if err != nil {
 		return TrafficHistory{}, err
 	}
@@ -42,17 +42,17 @@ func (s *Accounts) TrafficHistory(id int64, now time.Time) (TrafficHistory, erro
 		index[t.Month] = t
 	}
 	current := index[head.Format("2006-01")]
-	result := TrafficHistory{MonthTotal: (current.Up - current.DisplayBaseUp) + (current.Down - current.DisplayBaseDown), LifetimeTotal: snapshot.Lifetime, Since: since.Format("2006-01-02"), Months: make([]TrafficMonth, 0, 12)}
-	for n := 0; n < 12; n++ {
+	result := TrafficHistory{MonthTotal: (current.Up - current.DisplayBaseUp) + (current.Down - current.DisplayBaseDown), LifetimeTotal: snapshot.Lifetime, Since: since.Format("2006-01-02"), Months: make([]TrafficMonth, 0, store.TrafficHistoryMonths)}
+	for n := 0; n < store.TrafficHistoryMonths; n++ {
 		month := head.AddDate(0, -n, 0).Format("2006-01")
+		t, exists := index[month]
 		status := "recorded"
 		switch {
-		case month < sinceMonth:
+		case month < sinceMonth && !exists:
 			status = "unrecorded"
-		case month == sinceMonth:
+		case month <= sinceMonth:
 			status = "partial"
 		}
-		t := index[month]
 		result.Months = append(result.Months, TrafficMonth{Month: month, Up: t.Up, Down: t.Down, Status: status})
 	}
 	return result, nil

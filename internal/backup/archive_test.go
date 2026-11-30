@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/model"
 	"github.com/Kerberos255/X-port/internal/store"
 )
@@ -34,9 +35,10 @@ func TestBackupRoundTripPreservesRuntimeAndQuotaCycle(t *testing.T) {
 		LastMonthlyReset:   "2026-11", TrafficKey: "stable-key",
 	}
 	snapshot := store.Snapshot{Version: 1, CreatedAt: 123, Accounts: []model.Account{account},
-		Admins:         fixtureAdmins(t),
-		Settings:       map[string]string{"xray_api_port": "10086"},
-		MonthlyTraffic: []store.MonthlyTraffic{{AccountKey: "stable-key", Month: "2026-11", Up: 32, DisplayBaseUp: 7}},
+		Admins:          fixtureAdmins(t),
+		Settings:        map[string]string{"xray_api_port": "10086"},
+		MonthlyTraffic:  []store.MonthlyTraffic{{AccountKey: "stable-key", Month: "2026-11", Up: 32, DisplayBaseUp: 7}},
+		ArchivedTraffic: []store.ArchivedTraffic{{AccountKey: "stable-key", Up: 56, Down: 22}},
 	}
 	plain, err := json.Marshal(account)
 	if err != nil {
@@ -134,5 +136,19 @@ func TestImportRejectsInvalidAdministratorCredentials(t *testing.T) {
 				t.Fatal("invalid credentials accepted")
 			}
 		})
+	}
+}
+
+func TestBackupRejectsUnsupportedPasswordHashCost(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("disposable-cost-fixture"), auth.MaxPasswordHashCost+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := archiveSnapshot{Snapshot: store.Snapshot{
+		Version: 1, Admins: []model.Admin{{Username: "admin", PasswordHash: string(hash)}},
+	}}
+	_, err = (archiveFile{Format: archiveFormat, Snapshot: snapshot}).decodeSnapshot()
+	if err == nil || !strings.Contains(err.Error(), "above the supported maximum") {
+		t.Fatalf("backup validation did not require resetting unsupported hash: %v", err)
 	}
 }

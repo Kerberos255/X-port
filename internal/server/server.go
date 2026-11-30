@@ -235,7 +235,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	admin, revision, lookupErr := s.store.AdminForLogin(r.Context(), username)
 	hash := dummyLoginHash
-	knownUser := lookupErr == nil
+	knownUser := lookupErr == nil && !auth.PasswordHashCostTooHigh(admin.PasswordHash)
 	if knownUser {
 		hash = []byte(admin.PasswordHash)
 	}

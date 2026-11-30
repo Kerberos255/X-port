@@ -10,7 +10,10 @@ import (
 	"github.com/Kerberos255/X-port/internal/store"
 )
 
-const archiveFormat = "xport-backup-v2"
+const (
+	archiveFormat           = "xport-backup-v2"
+	archiveFormatWithRollup = "xport-backup-v3"
+)
 
 type archiveFile struct {
 	Format    string          `json:"format"`
@@ -62,10 +65,13 @@ func (p archiveAccount) hasRuntimeConfig() bool {
 }
 
 func (f archiveFile) decodeSnapshot() (store.Snapshot, error) {
-	if f.Snapshot.Version != 1 || (f.Format != archiveFormat && f.Format != "xport-backup-v1") {
+	if f.Snapshot.Version != 1 || (f.Format != archiveFormatWithRollup && f.Format != archiveFormat && f.Format != "xport-backup-v1") {
 		return store.Snapshot{}, errors.New("unsupported X-port backup format")
 	}
 	snapshot := f.Snapshot.Snapshot
+	if f.Format != archiveFormatWithRollup && len(snapshot.ArchivedTraffic) > 0 {
+		return store.Snapshot{}, errors.New("traffic rollup requires a v3 backup")
+	}
 	if err := store.ValidateBackupAdmins(snapshot.Admins); err != nil {
 		return store.Snapshot{}, err
 	}

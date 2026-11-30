@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Kerberos255/X-port/internal/buildinfo"
+	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/migrate"
@@ -85,13 +86,15 @@ func serve(args []string)error{
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go sysinfo.SampleCPU(ctx)
-	go runtimeLoop(ctx, accounts, readTraffic)
+	go runtimeLoop(ctx, accounts, readTraffic, func(now time.Time) error {
+		return maintainTrafficHistory(st, now, filepath.Join(*data, "backups", "traffic-retention"))
+	})
 	srv:=&http.Server{Addr:listenAddr,Handler:panel.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:20*time.Second,WriteTimeout:2*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	scheme:="http";if certFile!=""{scheme="https"};log.Printf("X-port %s listening on %s://%s%s",version,scheme,listenAddr,basePath)
 	listener,err:=panelListener(listenAddr);if err!=nil{return err}
 	if certFile!=""{err=srv.ServeTLS(listener,certFile,keyFile)}else{err=srv.Serve(listener)};if errors.Is(err,http.ErrServerClosed){return nil};return err
 }
-func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(context.Context) (xray.TrafficSnapshot, error)) {
+func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(context.Context) (xray.TrafficSnapshot, error), maintain func(time.Time) error) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	lastLogged := time.Time{}
@@ -101,7 +104,20 @@ func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(cont
 			lastLogged = time.Now()
 		}
 	}
+	var lastRetentionMonth string
+	var nextRetentionAttempt time.Time
 	tick := func() {
+		now := time.Now()
+		month := now.Format("2006-01")
+		if maintain != nil && month != lastRetentionMonth && !now.Before(nextRetentionAttempt) {
+			if err := maintain(now); err != nil {
+				log.Printf("monthly traffic retention deferred: %v", err)
+				nextRetentionAttempt = now.Add(time.Minute)
+			} else {
+				lastRetentionMonth = month
+				nextRetentionAttempt = time.Time{}
+			}
+		}
 		err := accounts.PollTraffic(time.Now(), func() (xray.TrafficSnapshot, error) {
 			return read(ctx)
 		})
@@ -118,6 +134,54 @@ func runtimeLoop(ctx context.Context, accounts *service.Accounts, read func(cont
 			tick()
 		}
 	}
+}
+
+// The first compaction in this data directory requires a retained checkpoint.
+// Reuse it for subsequent months; existing manual and installer backups stay untouched.
+func maintainTrafficHistory(st *store.Store, now time.Time, dir string) error {
+	expired, err := st.HasExpiredTrafficHistory(now)
+	if err != nil || !expired {
+		return err
+	}
+	checkpoints, err := backup.List(dir)
+	if err != nil {
+		return err
+	}
+	var checkpoint string
+	for _, entry := range checkpoints {
+		if _, err := backup.Load(dir, entry.Name); err == nil {
+			checkpoint = entry.Name
+			break
+		}
+	}
+	if checkpoint == "" {
+		snapshot, err := st.Snapshot()
+		if err != nil {
+			return err
+		}
+		if err := store.ValidateBackupAdmins(snapshot.Admins); err != nil {
+			return fmt.Errorf("validate pre-retention backup: %w", err)
+		}
+		created, err := backup.Create(dir, snapshot)
+		if err != nil {
+			return err
+		}
+		if _, err := backup.Load(dir, created.Name); err != nil {
+			return fmt.Errorf("verify pre-retention backup: %w", err)
+		}
+	}
+	// Persist both the checkpoint name and the enclosing directory before
+	// a committed database transaction can discard its detailed rows.
+	for _, path := range []string{dir, filepath.Dir(dir)} {
+		d, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(d.Sync(), d.Close()); err != nil {
+			return err
+		}
+	}
+	return st.CompactTrafficHistory(now)
 }
 
 func initDB(args []string) error {

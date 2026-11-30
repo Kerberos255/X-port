@@ -254,7 +254,10 @@ func replaceAccountsTx(tx *sql.Tx, accounts []model.Account) error {
 		return err
 	}
 	// A deleted account no longer belongs to the panel totals.
-	_, err := tx.Exec(`DELETE FROM account_monthly_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`)
+	if _, err := tx.Exec(`DELETE FROM account_monthly_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM account_archived_traffic WHERE account_key NOT IN (SELECT traffic_key FROM accounts)`)
 	return err
 }
 
