@@ -524,9 +524,11 @@ func readUpdateRequest(w http.ResponseWriter, r *http.Request, in *updateRequest
 }
 
 func writeUpdateError(w http.ResponseWriter, err error) {
- status := http.StatusBadGateway
- if errors.Is(err, releaseversion.ErrTargetChanged) { status = http.StatusConflict }
- writeError(w, status, err.Error())
+ if errors.Is(err, releaseversion.ErrTargetChanged) {
+  writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "update_target_changed"})
+  return
+ }
+ writeError(w, http.StatusBadGateway, err.Error())
 }
 
 func pathID(r *http.Request) (int64, error) { return strconv.ParseInt(r.PathValue("id"), 10, 64) }

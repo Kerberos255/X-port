@@ -41,6 +41,11 @@ async function checkGeodata(manual=false){
  }catch(e){xportGeodata=null;latest.textContent='检查失败';stateEl.className='status bad';stateEl.innerHTML='<i></i>检查失败';if(manual)toast(e.message,true)}
 }
 
+function showUpdateError(err,prefix){
+ if(err?.progressAcknowledged)return
+ toast(err?.code==='update_target_changed'?err.message:prefix+err.message,true)
+}
+
 async function updateGeodata(){
  if(!xportGeodata?.available){await checkGeodata(true);if(!xportGeodata?.available)return}
  const target=String(xportGeodata.latest||'')
@@ -64,7 +69,7 @@ async function updateGeodata(){
   })
   await checkGeodata(false)
   toast('GeoData 已更新到 '+target+(result.xrayReady===false?'（Xray 状态已重新核对）':'')) 
- }catch(err){toast('GeoData 更新结果未确认：'+err.message,true)}
+ }catch(err){showUpdateError(err,'GeoData 更新结果未确认：')}
  finally{if(b){b.disabled=!xportGeodata?.available;b.textContent=xportGeodata?.available?'更新 GeoData':'已是最新'}}
 }
 
@@ -157,7 +162,7 @@ async function updateXray(){
   })
   toast('Xray 已更新并确认运行：'+target)
   await checkUpdate()
- }catch(err){toast('Xray 更新结果未确认：'+err.message,true);renderXrayUpdateState(state.update)}
+ }catch(err){showUpdateError(err,'Xray 更新结果未确认：');renderXrayUpdateState(state.update)}
  finally{button.disabled=!state.update?.available}
 }
 
