@@ -1,3 +1,3 @@
 package buildinfo
 
-const Current = "0.3.3"
+const Current = "0.3.4"
