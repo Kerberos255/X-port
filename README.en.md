@@ -62,6 +62,20 @@ To upgrade an existing installation, select the X-port update option in the menu
 
 See [terminal manager documentation](docs/terminal-manager.md) and the [latest release](https://github.com/Kerberos255/X-port/releases/latest).
 
+## Set up your first account
+
+This example uses a direct **VLESS + RAW + REALITY (Vision)** connection. You do not need to edit Xray JSON.
+
+1. **Open the panel in your browser.** If you've set up a public HTTPS URL for the panel, open it directly. A fresh install serves `http://127.0.0.1:8080/` on the server itself, so `PUBLIC_IP:8080` won't work from your computer.
+
+   If you haven't set up HTTPS and the panel still uses the default listen address, run `ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@VPS_IP` on your computer. Replace only the SSH username and VPS address at the end. Leave the panel's listen address unchanged. No output after SSH authentication is normal. Keep the terminal open and visit `http://127.0.0.1:8080/` in your browser.
+
+   Once the panel opens, sign in with the admin username (default: `admin`) and the password you set during installation.
+
+2. **Create an account.** In **Accounts → New account** (账号 → 新增账号), enter a name and keep the suggested port and generated UUID. Select **VLESS**, **RAW**, **REALITY**, and Flow **`xtls-rprx-vision`**. Under **Advanced → REALITY** (高级 → REALITY), choose a reachable **target preset** (伪装目标模板). It fills in Target and Server Names; you don't need your own domain. Leave **Private Key** and **Short IDs** blank to generate them on creation. Select **Create and apply** (创建并应用).
+3. **Allow the account port.** Allow inbound **TCP** on the account's port in the VPS firewall and, if applicable, the cloud security group. Do not expose the panel port `8080` for client access.
+4. **Import and test.** Open **Share** (分享) on the account row and in **Server hostname / IP** (服务器域名 / IP), enter the **public VPS IP or hostname reachable by the client**, not the SSH tunnel's `127.0.0.1` or the REALITY Target. Select **Refresh** (刷新) to update the link, then **Copy link** (复制链接). Import it into a client that supports REALITY (such as v2rayN) and test connectivity. Keep the link and QR code private: they contain account credentials.
+
 ## Important notes
 
 - Creating an account does **not** automatically open VPS firewall or cloud security-group ports.
