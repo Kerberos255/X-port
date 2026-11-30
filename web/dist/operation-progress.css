@@ -45,7 +45,7 @@ html[data-theme="light"] #operation-progress-stage{color:#267c89;border-top-colo
 }
 #operation-confirm::backdrop{background:rgba(2,8,18,.78);backdrop-filter:blur(6px)}
 .operation-confirm-copy{min-width:0;display:grid;gap:10px}
-.operation-confirm-kicker{font-size:10px;font-weight:700;letter-spacing:1.2px;color:#70c9ca}
+.operation-confirm-kicker{font-size:var(--dialog-kicker-font);font-weight:var(--dialog-kicker-weight);letter-spacing:1.2px;color:#70c9ca}
 #operation-confirm-title{font-size:19px;line-height:1.35;font-weight:750;margin:0}
 #operation-confirm-detail{font-size:13px;line-height:1.65;white-space:pre-line;
  color:#b8cbe1;margin:0;overflow-wrap:anywhere}

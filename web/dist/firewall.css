@@ -37,14 +37,14 @@
 #page-firewall .fw-inline{display:flex;gap:6px;align-items:center}
 #page-firewall .fw-inline input{width:100%;min-width:0;padding:6px 7px;background:rgba(7,12,21,.65);border:1px solid var(--cyan);border-radius:6px;color:inherit;font-size:12px}
 #page-firewall .fw-mini{padding:6px 8px;font-size:10px}
-#page-firewall .fw-raw{max-height:460px;overflow:auto;white-space:pre;line-height:1.65;background:rgba(2,7,14,.34);padding:15px;border:1px solid var(--line);border-radius:8px;font-size:11px;color:#9fb7d1}
+#page-firewall .fw-raw{max-height:460px;overflow:auto;white-space:pre;line-height:1.65;background:rgba(2,7,14,.34);padding:15px;border:1px solid var(--line);border-radius:8px;font-family:var(--mono-font);font-size:11px;color:#9fb7d1}
 #page-firewall .fw-note{line-height:1.6;color:var(--muted);font-size:11px;margin-top:12px}
 #page-firewall .fw-bottom{color:var(--muted);font-size:10px;margin-top:14px}
 #page-firewall .fw-xray-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:13px;border:1px solid var(--line);border-radius:8px;margin-top:8px}
 #page-firewall .fw-xray-line b{font-size:12px}
 #page-firewall .fw-form{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin-top:16px}
-#page-firewall .fw-form label{display:grid;gap:6px;font-size:11px;color:var(--muted)}
-#page-firewall .fw-form input,#page-firewall .fw-form select{border:1px solid var(--line);background:rgba(7,12,21,.7);border-radius:8px;padding:10px;font-size:var(--field-font);color:inherit;width:100%;min-width:0}
+#page-firewall .fw-form label{display:grid;gap:6px;font-size:var(--field-label-font);font-weight:var(--field-label-weight);color:var(--soft)}
+#page-firewall .fw-form input,#page-firewall .fw-form select{border:1px solid var(--line);background:rgba(7,12,21,.7);border-radius:8px;padding:10px;font-size:var(--field-font);font-weight:400;color:inherit;width:100%;min-width:0}
 #page-firewall .fw-form .wide{grid-column:1/-1}
 #page-firewall .fw-form-buttons{display:flex;gap:9px;justify-content:flex-end;margin-top:18px}
 #fw-add-dialog{width:min(490px,calc(100% - 24px));max-height:85vh;overflow:auto;color:#eaf1fb;border:1px solid var(--line);background:#10192a;padding:22px;border-radius:13px}
@@ -135,7 +135,8 @@ html[data-theme="light"] #page-firewall .fw-diagnostic-icon{background:#fce9c6}
 #fw-detail-dialog::backdrop{background:rgba(3,8,16,.65);backdrop-filter:blur(5px)}
 #fw-detail-dialog form{padding:24px}
 #fw-detail-dialog .fw-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
-#fw-detail-dialog .fw-detail-kicker{display:block;color:#91a9c2;font-size:12px;letter-spacing:.04em;margin-bottom:5px}
+#page-firewall .fw-detail-kicker{font-size:var(--dialog-kicker-font);font-weight:var(--dialog-kicker-weight)}
+#fw-detail-dialog .fw-detail-kicker{display:block;color:#91a9c2;letter-spacing:.04em;margin-bottom:5px}
 #fw-detail-dialog h2{font-size:var(--dialog-title-font);line-height:1.2;margin:0;font-variant-numeric:tabular-nums}
 #fw-detail-dialog .fw-detail-badge{border-radius:999px;padding:6px 10px;white-space:nowrap;
  font-size:12px;font-weight:700;color:#88d9b4;background:rgba(91,207,160,.12)}
@@ -255,8 +256,8 @@ html[data-theme="light"] #page-firewall .fw-switch-caption{color:#4a617b}
 #fw-policy-dialog::backdrop{background:rgba(3,8,16,.65);backdrop-filter:blur(5px)}
 #fw-policy-dialog .fw-modal-head h2,#fw-add-dialog .fw-modal-head h2{margin:5px 0 7px;font-size:var(--dialog-title-font)}
 #fw-policy-dialog .fw-modal-head p,#fw-add-dialog .fw-modal-head p{color:#a6bcd5;font-size:13px;line-height:1.65;margin:0}
-#fw-policy-dialog .fw-form label{display:grid;gap:7px;color:#9fb4cc;font-size:12px}
-#fw-policy-dialog .fw-form input,#fw-policy-dialog .fw-form select{border:1px solid var(--line);background:#1a293d;border-radius:8px;padding:11px;color:#edf3fb;font-size:var(--field-font);min-width:0;width:100%}
+#fw-policy-dialog .fw-form label{display:grid;gap:7px;color:var(--soft);font-size:var(--field-label-font);font-weight:var(--field-label-weight)}
+#fw-policy-dialog .fw-form input,#fw-policy-dialog .fw-form select{border:1px solid var(--line);background:#1a293d;border-radius:8px;padding:11px;color:#edf3fb;font-size:var(--field-font);font-weight:400;min-width:0;width:100%}
 #fw-policy-dialog .fw-form{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:19px}
 #fw-policy-dialog .fw-policy-alert,#fw-add-dialog .fw-form-hint{font-size:12px;color:#e0bf82;background:rgba(225,173,72,.08);border:1px solid rgba(225,173,72,.18);padding:10px 12px;border-radius:8px;line-height:1.6;margin-top:17px}
 #fw-policy-dialog .fw-form-buttons{display:flex;gap:9px;justify-content:flex-end;margin-top:20px}

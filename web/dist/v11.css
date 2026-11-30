@@ -1,5 +1,5 @@
 /* Shared type and control scale. Log/JSON, login and inline actions keep their own roles. */
-:root{--button-font:12px;--button-size:38px;--button-radius:8px;--compact-button-font:11px;--compact-button-size:34px;--field-font:13px;--dialog-title-font:22px}
+:root{--button-font:12px;--button-size:38px;--button-radius:8px;--compact-button-font:11px;--compact-button-size:34px;--field-font:13px;--field-label-font:12px;--field-label-weight:600;--dialog-title-font:22px;--dialog-kicker-font:10px;--dialog-kicker-weight:700;--version-font:12px;--mono-font:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
 /* Account editor layout and responsive controls. */
 .field-label{display:inline-flex;align-items:baseline;gap:3px;width:max-content}.required-mark{display:inline;color:#ff9a75!important;font-size:inherit!important;line-height:1!important}
 .account-editor-footer{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:18px;position:sticky;bottom:-24px;z-index:4;margin:18px -24px -24px;padding:18px 24px 24px;border-top:1px solid var(--line);background:linear-gradient(180deg,rgba(13,19,31,.96),#0d131f 36%);box-shadow:0 -12px 24px rgba(5,9,15,.18)}
@@ -35,6 +35,7 @@ html[data-theme="light"] .account-editor-footer{background:#f8fafc!important;box
 
 .field-label-line{display:flex;align-items:baseline;gap:4px;min-width:0;line-height:1.35}
 .field-inline-note{font-size:9px;font-weight:500;color:#667990;white-space:nowrap}
+.expert-section>.proxy-protocol-row{grid-column:1/-1;min-width:0}
 .proxy-protocol-row .editor-policy-control>input{width:1px;height:1px;padding:0;margin:0}
 html[data-theme="light"] #account-form .proxy-protocol-row .editor-policy{color:#52647b!important}
 @media(max-width:700px){.field-label-line{gap:3px}.field-inline-note{font-size:8.5px}}
@@ -128,7 +129,7 @@ html[data-theme="light"] .xhttp-default-hint::placeholder{color:#7b8da3}
 .fallback-rule .fallback-remove{position:absolute;right:12px;bottom:12px;margin:0}
 .fallback-actions{display:flex;justify-content:flex-start;margin-top:10px}
 .global-xray-panel{margin-top:14px}
-.global-config-editor{width:100%;min-height:320px;margin-top:12px;resize:none;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;tab-size:2}
+.global-config-editor{width:100%;min-height:320px;margin-top:12px;resize:none;font:12px/1.65 var(--mono-font);tab-size:2}
 .global-config-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 14px;margin-top:12px}
 .global-config-actions p{margin:0}
 .global-config-buttons{display:flex;gap:8px}
@@ -194,7 +195,7 @@ html[data-theme="light"] .xhttp-default-hint::placeholder{color:#7b8da3}
 html[data-theme="light"] #page-overview .health-panel {--green:#0f766e;--red:#b42318}
 #page-overview .services .service-row b {font-size:13px;line-height:1.4}
 #page-overview .services .service-row small {font-size:11.5px;line-height:1.45;color:var(--muted,#7789a0)}
-#page-overview .services .service-row code {font-size:10.5px;line-height:1.35}
+#page-overview .services .service-row code {font-family:inherit;font-size:var(--version-font);font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums}
 #page-overview .services .service-row .status {font-size:11px;white-space:nowrap}
 #page-overview .services .service-row {gap:11px}
 #page-overview .metrics.status-gauges .status-gauge-hint {font-size:10.5px;line-height:1.45}
@@ -459,7 +460,7 @@ html[data-theme="light"] #page-accounts .account-row:hover{background:#f2f6fb}
 .xray-runtime{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-block:12px}
 #page-xray .xray-runtime .big-state{min-height:0;margin:0;padding:0;gap:9px;flex-wrap:wrap}
 #page-xray .xray-runtime .big-state b{font-size:14px}
-#page-xray .xray-runtime .big-state small{margin:0 0 0 4px;padding-left:12px;border-left:1px solid var(--line);color:var(--soft);font-family:inherit;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+#page-xray .xray-runtime .big-state small{margin:0 0 0 4px;padding-left:12px;border-left:1px solid var(--line);color:var(--soft);font-family:inherit;font-size:var(--version-font);font-weight:600;font-variant-numeric:tabular-nums}
 #page-xray .xray-runtime .pulse-dot{flex:none;animation:none;box-shadow:none}
 #page-xray .global-xray-panel .panel-head{gap:9px;flex-wrap:wrap}
 #page-xray .xray-editor-tools{flex-wrap:wrap;margin-top:0}
@@ -479,7 +480,7 @@ html[data-theme="light"] #page-xray .xray-layout :is(.update-available,.panel:ha
 #page-xray .log-panel .panel-head>div:first-child{flex:1;min-width:0}
 #page-xray .log-panel .panel-head>.button-row{flex:none;align-self:flex-start}
 #page-xray .log-meta{display:flex;flex-wrap:wrap;gap:3px 12px;margin:0 0 9px;color:var(--soft);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
-#page-xray .log-meta code{font:11px/1.5 ui-monospace,monospace;color:inherit}
+#page-xray .log-meta code{font:11px/1.5 var(--mono-font);color:inherit}
 #page-xray .log-panel .button-row{flex-wrap:wrap;gap:8px;align-items:center}
 #log-service{display:inline-flex;flex:none;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:rgba(126,155,191,.08)}
 #log-service button{border:0;background:transparent;color:var(--soft);min-height:27px;border-radius:5px;padding:0 9px;cursor:pointer;font:inherit;font-size:11px;line-height:1.2}
