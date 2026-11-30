@@ -65,13 +65,14 @@ func TestManualTrafficResetPreservesMonthlyLedgerAndLifetime(t *testing.T) {
 		rows[1].UpBytes != 0 || rows[1].DownBytes != 0 || rows[1].AllTimeBytes != 10 {
 		t.Fatalf("manual reset altered lifetime or quota enforcement: %+v", rows)
 	}
-	totals, err := st.AccountTraffic(month)
+	_, totals, err := st.AccountsWithTraffic(month)
 	if err != nil || totals[1] != (store.AccountTrafficTotals{MonthUp: 8, MonthDown: 5, LifetimeUp: 8, LifetimeDown: 5}) ||
 		totals[2] != (store.AccountTrafficTotals{LifetimeUp: 3, LifetimeDown: 7}) {
 		t.Fatalf("wrong reset display and lifetime totals: %+v (%v)", totals, err)
 	}
 	for i, want := range [][2]int64{{8, 5}, {3, 7}} {
-		raw, err := st.AccountMonthlyTraffic(int64(i+1), month, month)
+		rawSnapshot, err := st.ReadAccountTraffic(int64(i+1), month, month)
+	raw := rawSnapshot.Months
 		if err != nil || len(raw) != 1 || raw[0].Up != want[0] || raw[0].Down != want[1] {
 			t.Fatalf("account %d lost raw history: %+v (%v)", i+1, raw, err)
 		}

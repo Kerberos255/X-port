@@ -1,6 +1,7 @@
 package server
 
 import (
+ "context"
  "net/http"
  "net/http/httptest"
  "path/filepath"
@@ -50,7 +51,9 @@ func TestAPINoStoreOnBasePathAlias(t *testing.T) {
  defer st.Close()
  if err:=st.SetSetting("panel_base_path","/fixture/");err!=nil{t.Fatal(err)}
  s:=New(st,nil,nil,nil)
- token,err:=s.sessions.Create("fixture")
+ revision,err:=st.CredentialRevision(context.Background())
+ if err!=nil{t.Fatal(err)}
+ token,err:=s.sessions.Create("fixture", revision)
  if err!=nil{t.Fatal(err)}
  for _,path:=range []string{"/api/health","/fixture/api/health"}{
   for _,auth:=range []bool{false,true}{

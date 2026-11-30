@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/Kerberos255/X-port/internal/auth"
 	"github.com/Kerberos255/X-port/internal/backup"
 	"github.com/Kerberos255/X-port/internal/defaults"
 	"github.com/Kerberos255/X-port/internal/firewall"
@@ -477,7 +478,7 @@ func settingsMenu() error {
 			return fmt.Errorf("面板无法监听 %s: %w", listen, err)
 		}
 	}
-	err = st.ApplySettings(map[string]string{"panel_listen": listen, "panel_base_path": base, "panel_domain": domain, "panel_cert_file": cert, "panel_key_file": key}, "", "", "")
+	_, err = st.ApplySettings(map[string]string{"panel_listen": listen, "panel_base_path": base, "panel_domain": domain, "panel_cert_file": cert, "panel_key_file": key}, "", "", "")
 	if probe != nil {
 		probe.Close()
 	}
@@ -510,8 +511,8 @@ func adminMenu() error {
 	r := bufio.NewReader(os.Stdin)
 	old := admins[0].Username
 	user := strings.TrimSpace(promptReader(r, "管理员用户名", old))
-	if user == "" {
-		return errors.New("管理员用户名不能为空")
+	if err := auth.ValidateUsername(user); err != nil {
+		return err
 	}
 	p1 := readSecret(r, "新密码（至少 12 位；直接回车表示只改用户名）: ")
 	hash := admins[0].PasswordHash
@@ -533,7 +534,8 @@ func adminMenu() error {
 		fmt.Println("没有修改。")
 		return nil
 	}
-	return st.ApplySettings(nil, old, user, hash)
+	_, err = st.ApplySettings(nil, old, user, hash)
+	return err
 }
 
 func updateXrayCLI() error {

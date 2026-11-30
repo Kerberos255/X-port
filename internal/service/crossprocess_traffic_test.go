@@ -61,7 +61,7 @@ func TestCLISettlementSurvivesWebAccountSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stats, err := web.AccountTraffic(time.Now().Format("2006-01"))
+	_, stats, err := web.AccountsWithTraffic(time.Now().Format("2006-01"))
 	if err != nil {
 		t.Fatal(err)
 	}

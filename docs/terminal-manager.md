@@ -64,6 +64,8 @@ sudo xport repair
 sudo xport uninstall
 ```
 
+Changing administrator credentials with `sudo xport admin` signs out existing panel sessions without restarting X-port or Xray.
+
 ## Firewall policy
 
 The terminal menu remains available. The authenticated WebUI also supports guarded simple port rules for active firewalld/UFW backends, plus editable note and purpose metadata in SQLite. The WebUI keeps custom nftables/iptables rules read-only; never infer external reachability solely from one manager's rule list.

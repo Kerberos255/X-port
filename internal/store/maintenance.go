@@ -116,14 +116,8 @@ func (s *Store) ReplaceSnapshot(snapshot Snapshot) error {
 	if err := insertAccountsTx(tx, snapshot.Accounts); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM admins`); err != nil {
+	if err := replaceAdminsTx(tx, snapshot.Admins); err != nil {
 		return err
-	}
-	now := time.Now().UnixMilli()
-	for _, a := range snapshot.Admins {
-		if _, err := tx.Exec(`INSERT INTO admins(username,password_hash,created_at,updated_at) VALUES(?,?,?,?)`, a.Username, a.PasswordHash, now, now); err != nil {
-			return err
-		}
 	}
 	if _, err := tx.Exec(`DELETE FROM settings WHERE substr(key,1,?)<>?`, len(FirewallPendingPrefix), FirewallPendingPrefix); err != nil {
 		return err
@@ -224,42 +218,50 @@ func (s *Store) Initialize(username, passwordHash string, values map[string]stri
 	return tx.Commit()
 }
 
-func (s *Store) ApplySettings(values map[string]string, oldUsername, newUsername, passwordHash string) error {
+func (s *Store) ApplySettings(values map[string]string, oldUsername, newUsername, passwordHash string) (int64, error) {
+	if oldUsername != "" {
+		if err := ValidateBackupAdmins([]model.Admin{{Username: newUsername, PasswordHash: passwordHash}}); err != nil {
+			return 0, err
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	if err := upsertSettingsTx(tx, values); err != nil {
-		return err
+		return 0, err
 	}
 	if oldUsername != "" {
-		if newUsername == "" || passwordHash == "" {
-			return errors.New("admin username and password hash are required")
-		}
 		var count int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, oldUsername).Scan(&count); err != nil {
-			return err
+			return 0, err
 		}
 		if count == 0 {
-			return errors.New("admin not found")
+			return 0, errors.New("admin not found")
 		}
 		if oldUsername != newUsername {
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, newUsername).Scan(&count); err != nil {
-				return err
+				return 0, err
 			}
 			if count != 0 {
-				return errors.New("admin username already exists")
+				return 0, errors.New("admin username already exists")
 			}
 			if _, err := tx.Exec(`DELETE FROM admins WHERE username=?`, oldUsername); err != nil {
-				return err
+				return 0, err
 			}
 			if _, err := tx.Exec(`INSERT INTO admins(username,password_hash,created_at,updated_at) VALUES(?,?,?,?)`, newUsername, passwordHash, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
-				return err
+				return 0, err
 			}
 		} else if _, err := tx.Exec(`UPDATE admins SET password_hash=?,updated_at=? WHERE username=?`, passwordHash, time.Now().UnixMilli(), oldUsername); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return tx.Commit()
+	var revision int64
+	if oldUsername != "" {
+		if err := tx.QueryRow(credentialRevisionQuery).Scan(&revision); err != nil {
+			return 0, err
+		}
+	}
+	return revision, tx.Commit()
 }

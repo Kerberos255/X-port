@@ -10,7 +10,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/Kerberos255/X-port/internal/model"
+	"github.com/Kerberos255/X-port/internal/auth"
+ "github.com/Kerberos255/X-port/internal/model"
 )
 
 type Store struct{ db *sql.DB; dir string }
@@ -82,6 +83,9 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(credentialRevisionSchema); err != nil {
 		return err
 	}
 	// Upgrade databases created by early X-port builds in place.
@@ -264,14 +268,19 @@ func (s *Store) SetAdmin(username, passwordHash string) error {
 }
 
 func replaceAdminsTx(tx *sql.Tx, admins []model.Admin) error {
+	for _, a := range admins {
+		if err := auth.ValidateUsername(a.Username); err != nil {
+			return err
+		}
+		if a.PasswordHash == "" {
+			return errors.New("admin password hash is required")
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM admins`); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
 	for _, a := range admins {
-		if a.Username == "" || a.PasswordHash == "" {
-			return errors.New("admin username and password hash are required")
-		}
 		if _, err := tx.Exec(`INSERT INTO admins(username,password_hash,created_at,updated_at) VALUES(?,?,?,?)`, a.Username, a.PasswordHash, now, now); err != nil {
 			return fmt.Errorf("insert admin %q: %w", a.Username, err)
 		}

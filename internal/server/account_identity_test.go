@@ -58,6 +58,8 @@ func TestAccountIdentityGuardsStalePanelActionsAfterRestore(t *testing.T) {
 	if err := s.accounts.RestoreSnapshot(oldSnapshot); err != nil {
 		t.Fatal(err)
 	}
+	call("GET", path, "", "", 401)
+	cookie = loginSecurityTest(t, h)
 	var same accountcfg.View
 	getView(call("GET", path, "", "", 200), &same)
 	if same.Identity != original.Identity {
@@ -72,6 +74,8 @@ func TestAccountIdentityGuardsStalePanelActionsAfterRestore(t *testing.T) {
 	if err := s.accounts.RestoreSnapshot(otherSnapshot); err != nil {
 		t.Fatal(err)
 	}
+	call("GET", path, "", "", 401)
+	cookie = loginSecurityTest(t, h)
 	routes := []struct{ method, suffix, body string }{
 		{"PUT", "", `{"name":"old draft","protocol":"socks","enabled":true}`},
 		{"DELETE", "", ""},
