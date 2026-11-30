@@ -62,6 +62,15 @@ To upgrade an existing installation, select the X-port update option in the menu
 
 See [terminal manager documentation](docs/terminal-manager.md) and the [latest release](https://github.com/Kerberos255/X-port/releases/latest).
 
+## Set up your first account
+
+This example uses a direct **VLESS + RAW + REALITY (Vision)** connection. You do not need to edit Xray JSON.
+
+1. **Sign in to the panel.** If the panel uses the default bind address on your VPS, run `ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@VPS_IP` on your computer. Replace the SSH user and VPS address and keep the terminal open. Visit `http://127.0.0.1:8080/` and sign in with the admin username (default: `admin`) and the password set during installation.
+2. **Create an account.** In **Accounts → New account** (账号 → 新增账号), enter a name and keep the suggested port and generated UUID. Select **VLESS**, **RAW**, **REALITY**, and Flow **`xtls-rprx-vision`**. Under **Advanced → REALITY** (高级 → REALITY), choose a suitable preset or enter a TLS endpoint reachable from the VPS as **Target** (for example, your domain followed by `:443`) and its matching certificate hostname as **Server Names** (no port). Leave the keys and Short ID blank to generate them on creation. Select **Create and apply** (创建并应用).
+3. **Allow the account port.** Allow inbound **TCP** on the account's port in the VPS firewall and, if applicable, the cloud security group. Do not expose the panel port `8080` for client access.
+4. **Import and test.** Open **Share** (分享) on the account row and enter the **public VPS IP or hostname reachable by the client**, not the SSH tunnel's `127.0.0.1` or the REALITY Target. Select **Refresh → Copy link** (刷新 → 复制链接), import the link into a client that supports REALITY (such as v2rayN), and run its connectivity test. Keep the link and QR code private: they contain account credentials.
+
 ## Important notes
 
 - Creating an account does **not** automatically open VPS firewall or cloud security-group ports.
