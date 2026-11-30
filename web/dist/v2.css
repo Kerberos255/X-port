@@ -21,7 +21,7 @@
 .account-advanced summary small{margin-left:auto;color:#60728b;font-size:9px;font-weight:500}
 .account-advanced .advanced-body,.account-advanced .advanced-loading{border-top:1px solid var(--line);padding:14px 13px}
 .account-advanced .advanced-body{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.account-advanced textarea{width:100%;min-height:112px;resize:vertical;border:1px solid rgba(130,160,201,.14);background:rgba(4,8,14,.45);border-radius:8px;padding:10px 11px;color:inherit;font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}
+.account-advanced textarea{width:100%;min-height:112px;resize:vertical;border:1px solid rgba(130,160,201,.14);background:rgba(4,8,14,.45);border-radius:8px;padding:10px 11px;color:inherit;font:11px/1.55 var(--mono-font);outline:none}
 .account-advanced textarea:focus{border-color:rgba(91,218,215,.4);box-shadow:0 0 0 3px rgba(91,218,215,.04)}
 .advanced-actions{display:flex;justify-content:flex-end;padding-top:2px}
 .advanced-proxy{padding:5px 0}
@@ -114,12 +114,12 @@ html[data-theme="light"] .qr-box{box-shadow:0 6px 20px rgba(45,65,90,.08)}
 .account-advanced .advanced-loading{padding:13px}
 .expert-body{border-top:1px solid var(--line);padding:14px 13px;display:grid;gap:14px}
 .expert-section{display:grid;grid-template-columns:1fr 1fr;gap:11px 12px;padding:12px;border:1px solid rgba(126,155,190,.10);border-radius:9px;background:rgba(7,12,20,.13)}
-.expert-section-title{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8799b0;font-size:10px;font-weight:720;margin-bottom:1px}
+.expert-section-title{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8799b0;font-size:var(--field-label-font);font-weight:700;margin-bottom:1px}
 .expert-section-title small{font-size:8px;font-weight:500;color:#60728b}
 .expert-section label{display:grid;gap:6px;font-size:10px;color:#8393aa}
 .expert-section label.full{grid-column:1/-1}
 .expert-section input,.expert-section select,.expert-section textarea{width:100%;border:1px solid rgba(130,160,201,.14);background:rgba(4,8,14,.45);border-radius:8px;padding:10px 11px;color:inherit;outline:none;font-size:12px}
-.expert-section textarea{min-height:96px;resize:vertical;font:10.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+.expert-section textarea{min-height:96px;resize:vertical;font:12px/1.55 var(--mono-font)}
 .expert-section input:focus,.expert-section select:focus,.expert-section textarea:focus{border-color:rgba(91,218,215,.4);box-shadow:0 0 0 3px rgba(91,218,215,.04)}
 .expert-section input[readonly]{opacity:.78;cursor:copy}
 .expert-check{display:flex!important;align-items:center!important;grid-template-columns:auto 1fr!important;gap:8px!important;padding:5px 0}
@@ -171,8 +171,8 @@ nav button{font-size:13px}
 .usage-cell b{font-size:12px}
 .online-pill{font-size:10.5px;padding:5px 8px;gap:6px}
 .online-pill i{width:7px;height:7px}
-.login-card label,.form-grid label{font-size:10.5px}
-.login-card input,.form-grid input,.form-grid select,.share-link{font-size:var(--field-font)}
+.form-grid label{font-size:var(--field-label-font);font-weight:var(--field-label-weight);color:var(--soft)}
+.login-card input,.form-grid input,.form-grid select,.share-link{font-size:var(--field-font);font-weight:400}
 .log-output{font-size:11px}
 .backup-row b,.backup-item b{font-size:12px}
 .backup-row small,.backup-item small{font-size:10px}
