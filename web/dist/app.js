@@ -33,8 +33,8 @@ function formValue(form,name){return new FormData(form).get(name)??''}
 async function api(path,options={}){const opts={credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}};const res=await fetch(path,opts);let data=null;const ct=res.headers.get('content-type')||'';if(ct.includes('application/json')){try{data=await res.json()}catch{}}if(!res.ok){const targetChanged=res.status===409&&data?.code==='update_target_changed';const err=new Error(targetChanged?'最新版本已变化，本次未开始下载。请重新检查更新。':data?.error||`HTTP ${res.status}`);err.status=res.status;err.code=targetChanged?data.code:undefined;err.serverError=Boolean(data&&typeof data.error==='string');err.loginRequired=data?.loginRequired===true;if(typeof data?.journalUnit==='string')err.journalUnit=data.journalUnit;throw err}return data}
 
 async function boot(){bind();try{if(await loadOverview())showApp()}catch(e){showLogin();if(e.status!==401){$('#login-error').textContent=e.message;$('#login-error').classList.remove('hidden')}}}
-function showLogin(){$('#login').classList.remove('hidden');$('#app').classList.add('hidden');setTimeout(()=>$('#login-pass').focus(),20)}
-function showApp(){$('#login').classList.add('hidden');$('#app').classList.remove('hidden');if(state.page==='accounts')void loadAccounts();if(state.page==='xray')void checkUpdate()}
+function showLogin(){invalidateAccountOnlineV3();$('#login').classList.remove('hidden');$('#app').classList.add('hidden');setTimeout(()=>$('#login-pass').focus(),20)}
+function showApp(){$('#login').classList.add('hidden');$('#app').classList.remove('hidden');if(state.page==='accounts'){void loadAccounts();void loadOnlineConnectionsV3()}if(state.page==='xray')void checkUpdate()}
 function overviewPollingActive(){return !document.hidden&&!$('#app').classList.contains('hidden')&&(state.page==='overview'||state.page==='xray')}
 
 function bind(){
@@ -54,7 +54,7 @@ function bind(){
  setInterval(pollOverview,10000)
  document.addEventListener('visibilitychange',pollOverview)
 }
-function switchPage(page){const changed=state.page!==page;state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed)window.scrollTo(0,0);if(page==='accounts')void loadAccounts();if(page==='overview'||page==='xray')void loadOverview().catch(()=>{});if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
+function switchPage(page){const changed=state.page!==page;if(changed&&state.page==='accounts')invalidateAccountOnlineV3();state.page=page;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));if(changed)window.scrollTo(0,0);if(page==='accounts'){void loadAccounts();void loadOnlineConnectionsV3()}if(page==='overview'||page==='xray')void loadOverview().catch(()=>{});if(page==='xray')void loadLogs();if(page==='system'){void loadSettingsV6();void loadBackups()}}
 
 async function pollOverview(){
  if(overviewPollBusy||!overviewPollingActive())return

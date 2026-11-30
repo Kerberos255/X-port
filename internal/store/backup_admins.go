@@ -13,6 +13,12 @@ import (
 // ValidateBackupAdmins rejects unusable credentials before importing or
 // replacing the current administrators. Never include the hash in errors.
 func ValidateBackupAdmins(admins []model.Admin) error {
+	return validateBackupAdmins(admins, true)
+}
+
+// An internal rollback may have to reinstate an existing legacy hash. Login
+// still rejects excessive costs until an administrator resets that password.
+func validateBackupAdmins(admins []model.Admin, limitCost bool) error {
 	if len(admins) == 0 {
 		return errors.New("backup has no administrator")
 	}
@@ -25,6 +31,9 @@ func ValidateBackupAdmins(admins []model.Admin) error {
 			return fmt.Errorf("backup contains duplicate administrator %q", a.Username)
 		}
 		seen[a.Username] = struct{}{}
+		if limitCost && auth.PasswordHashCostTooHigh(a.PasswordHash) {
+			return fmt.Errorf("backup administrator %q has a bcrypt cost above the supported maximum (%d); reset the password on the source panel first", a.Username, auth.MaxPasswordHashCost)
+		}
 		if !validBcryptHash(a.PasswordHash) {
 			return fmt.Errorf("backup administrator %q has an invalid password hash", a.Username)
 		}

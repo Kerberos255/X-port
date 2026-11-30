@@ -48,7 +48,11 @@ func create(dir string, snapshot store.Snapshot, maxCompressed, maxPlain int64) 
 	plain := &archiveSizeWriter{w: gz, remaining: maxPlain, err: errPlainLimit}
 	enc := json.NewEncoder(plain)
 	enc.SetEscapeHTML(false)
-	writeErr := enc.Encode(archiveFile{Format: archiveFormat, CreatedAt: now.UnixMilli(), Snapshot: encoded})
+	format := archiveFormat
+	if len(snapshot.ArchivedTraffic) > 0 {
+		format = archiveFormatWithRollup
+	}
+	writeErr := enc.Encode(archiveFile{Format: format, CreatedAt: now.UnixMilli(), Snapshot: encoded})
 	if err := errors.Join(writeErr, gz.Close()); err != nil {
 		return Info{}, err
 	}

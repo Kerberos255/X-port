@@ -236,18 +236,38 @@ async function createAccountWithRecoveryV3(body,before,submit,confirm){
 
 
 let xportOnlineRawConnections={}
+let onlineRequest=0,onlineAvailable=false
 
+function invalidateAccountOnlineV3(){
+ onlineRequest++
+ onlineAvailable=false
+ xportOnlineConnections={}
+ xportOnlineRawConnections={}
+}
+function paintAccountOnlineV3(){
+ for(const a of state.accounts){
+  const cell=$(`#accounts-list [data-id="${a.id}"] .online-cell`)
+  if(cell)cell.innerHTML=onlinePillV3(a)
+ }
+}
 // Count unique remote IPs; keep the socket count for the tooltip.
-async function loadOnlineConnectionsV3(render=true){
+async function loadOnlineConnectionsV3(){
  if(state.page!=='accounts')return
+ const request=++onlineRequest
  try{
   const d=await api('/api/accounts/online')
+  if(request!==onlineRequest||state.page!=='accounts')return
   xportOnlineConnections=d.peers||d.connections||{}
   xportOnlineRawConnections=d.connections||{}
-  if(render)renderAccountsV3()
- }catch{}
+  onlineAvailable=true
+ }catch{
+  if(request!==onlineRequest||state.page!=='accounts')return
+  onlineAvailable=false
+ }
+ paintAccountOnlineV3()
 }
 function onlinePillV3(a){
+ if(!onlineAvailable)return '<span class="online-pill" title="暂未取得在线状态"><i></i>未检测</span>'
  const id=String(a.id),peers=Number(xportOnlineConnections[id]??0),connections=Number(xportOnlineRawConnections[id]??0)
  const title=peers>0
   ?`按 ESTABLISHED TCP 的远端 IP 去重，约 ${peers} 个活跃客户端；当前 ${connections} 条 TCP 连接。相同 NAT 下多个设备可能合并，UDP 不计入。`
@@ -296,9 +316,9 @@ async function openAccountTrafficV3(a,opener){
   if(!target.isConnected)return
   target.removeAttribute('role')
   const current=history.months[0]
-  const rows=history.months.map((m,index)=>`<tr${index===0?' class="traffic-current"':''}><th scope="row"><span class="traffic-month">${esc(m.month)}${index===0?'<span class="traffic-month-badge">本月</span>':''}</span>${m.status==='partial'?'<small>自开始记录日起</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3" class="traffic-unrecorded">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
+  const rows=history.months.map((m,index)=>`<tr${index===0?' class="traffic-current"':''}><th scope="row"><span class="traffic-month">${esc(m.month)}${index===0?'<span class="traffic-month-badge">本月</span>':''}</span>${m.status==='partial'?'<small>记录不完整</small>':''}</th>${m.status==='unrecorded'?'<td colspan="3" class="traffic-unrecorded">未记录</td>':`<td>${fmtBytes(m.up)}</td><td>${fmtBytes(m.down)}</td><td>${fmtBytes(m.up+m.down)}</td>`}</tr>`).join('')
   target.innerHTML=`<dl class="traffic-detail-summary"><div><dt>本月消耗${current?` <span>(${esc(current.month)})</span>`:''}</dt><dd>${fmtBytes(history.monthTotal)}</dd></div><div><dt>历史累计</dt><dd>${fmtBytes(history.lifetimeTotal)}</dd></div></dl>
-   <p class="muted traffic-history-note">自 ${esc(history.since)} 开始记录。重置本月流量不影响表中记录。</p>
+   <p class="muted traffic-history-note">仅保留最近 12 个月明细。重置本月流量不影响表中记录。</p>
    <div class="traffic-history-frame"><table class="traffic-history"><thead><tr><th scope="col">月份</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead><tbody>${rows}</tbody></table></div>
    <div class="form-actions"><button type="button" id="traffic-detail-close" class="btn ghost">关闭</button></div>`
   target.querySelector('#traffic-detail-close').onclick=closeModal
@@ -432,7 +452,7 @@ async function toggleAccountV3(id,enabled,button,account){
      throw uncertainMutationV3('账号启停状态未在最新列表中确认')
    }
   })
-  void loadOnlineConnectionsV3(false)
+  void loadOnlineConnectionsV3()
   toast((enabled?'账号已启用':'账号已停用')+(result.xrayReady===false?'；Xray 尚未确认恢复':''),result.xrayReady===false)
  }catch(err){
   toast(err.message,true)
@@ -548,7 +568,7 @@ async function deleteAccountV3(id){
    })
    toast(outcome?.xrayReady===false?'账号已删除；Xray 尚未确认恢复，请检查核心状态':'账号已删除',outcome?.xrayReady===false)
    void loadOverview(false,true).catch(()=>{})
-   void loadOnlineConnectionsV3(false)
+   void loadOnlineConnectionsV3()
   }catch(e){
    if(e?.status===412){
     void XportOperation.refreshAccounts().catch(()=>{})
@@ -577,7 +597,7 @@ async function pollAccountsV3(){
  accountPollBusy=true
  const previous=state.accounts
  try{
-  const [data]=await Promise.all([api('/api/accounts'),loadOnlineConnectionsV3(false)])
+  const [data]=await Promise.all([api('/api/accounts'),loadOnlineConnectionsV3()])
   if(canPollAccountsV3()&&state.accounts===previous){
    state.accounts=data.accounts||[]
    renderAccountsV3()
@@ -586,7 +606,7 @@ async function pollAccountsV3(){
 }
 
 function initV3(){
- if(state.page==='accounts'){renderAccountsV3();void loadOnlineConnectionsV3(true)}
+ if(state.page==='accounts'){renderAccountsV3();void loadOnlineConnectionsV3()}
  if(xportOnlineTimer)clearInterval(xportOnlineTimer)
  xportOnlineTimer=setInterval(pollAccountsV3,10000)
  document.addEventListener('visibilitychange',pollAccountsV3)

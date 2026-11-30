@@ -56,7 +56,8 @@ INSERT OR IGNORE INTO settings(key,value) VALUES (?,?);`, trafficCoverageKey, ti
 			return err
 		}
 	}
-	return nil
+	_, err = s.db.Exec(trafficArchiveSchema)
+	return err
 }
 
 // ResetMonthDisplay advances only the display baseline, leaving the raw monthly
@@ -244,11 +245,14 @@ func (s *Store) AccountsWithTraffic(month string) ([]model.Account, map[int64]Ac
 
 func accountTraffic(tx *sql.Tx, month string) (map[int64]AccountTrafficTotals, error) {
 	rows, err := tx.Query(`SELECT a.id,
-		SUM(CASE WHEN t.month=? THEN t.up_bytes-t.display_base_up ELSE 0 END),
-		SUM(CASE WHEN t.month=? THEN t.down_bytes-t.display_base_down ELSE 0 END),
-		SUM(t.up_bytes),SUM(t.down_bytes)
-		FROM account_monthly_traffic t JOIN accounts a ON a.traffic_key=t.account_key
-		GROUP BY a.id`, month, month)
+		COALESCE(SUM(CASE WHEN t.month=? THEN t.up_bytes-t.display_base_up ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN t.month=? THEN t.down_bytes-t.display_base_down ELSE 0 END),0),
+		COALESCE(SUM(t.up_bytes),0)+COALESCE(h.up_bytes,0),
+		COALESCE(SUM(t.down_bytes),0)+COALESCE(h.down_bytes,0)
+		FROM accounts a
+		LEFT JOIN account_monthly_traffic t ON a.traffic_key=t.account_key
+		LEFT JOIN account_archived_traffic h ON a.traffic_key=h.account_key
+		GROUP BY a.id HAVING COUNT(t.month)>0 OR h.account_key IS NOT NULL`, month, month)
 	if err != nil {
 		return nil, err
 	}

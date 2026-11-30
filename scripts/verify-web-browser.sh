@@ -285,7 +285,11 @@ cat > "$TMP/__mock.js" <<'JS'
       }
       return json(expert)
     }
-    if (path === '/api/accounts/online') return json(globalThis.__mockAccountOnline || {connections:{}})
+    if (path === '/api/accounts/online') {
+      if (globalThis.__holdOnline) { globalThis.__holdOnline=false; return new Promise(resolve=>{globalThis.__finishOnline=(sample)=>resolve(json(sample))}) }
+      if (globalThis.__failOnline) { globalThis.__failOnline=false; return json({error:'unavailable'},503) }
+      return json(globalThis.__mockAccountOnline || {connections:{}})
+    }
     if (path === '/api/accounts/port-suggestion') return json({port:23741,min:20000,max:60000})
     if (path === '/api/firewall' && method === 'GET') return json({
       backend:'firewalld',active:true,writable:!globalThis.__fwReadOnly,unsafeReason:globalThis.__fwReadOnly?'独立 INPUT 过滤链需要检查':'',managers:['firewalld'],defaultZone:'public',zones:['public'],services:{public:['ssh']},
@@ -714,7 +718,7 @@ cat > "$TMP/__driver.js" <<'JS'
         if(!modal.matches(':modal')||!modal.contains(document.activeElement)||!heading?.textContent.includes('月度流量统计'))
           throw new Error('account dialogs must open as named native modals with focus inside')
         const detail=document.querySelector('#account-traffic-detail')
-        if(!detail.textContent.includes('自开始记录日起')||
+        if(!detail.textContent.includes('记录不完整')||!detail.textContent.includes('最近 12 个月')||
            detail.querySelector('.traffic-unrecorded')?.getAttribute('colspan')!=='3'||
            detail.querySelector('.traffic-month-badge')?.textContent!=='本月'||
            detail.querySelector('.traffic-current td:last-child')?.textContent!=='357 B'||
@@ -779,6 +783,25 @@ cat > "$TMP/__driver.js" <<'JS'
       online=await waitFor('.account-row .online-pill')
       if(online.textContent.trim()!=='离线')
         throw new Error('online view kept stale peer counts')
+      globalThis.__holdOnline=true
+      const staleOnline=loadOnlineConnectionsV3()
+      await loadOnlineConnectionsV3()
+      globalThis.__finishOnline({peers:{1:4},connections:{1:8}})
+      await staleOnline
+      if(document.querySelector('.account-row .online-pill').textContent.trim()!=='离线')
+        throw new Error('late online response overwrote a newer one')
+      globalThis.__failOnline=true
+      await loadOnlineConnectionsV3()
+      if(document.querySelector('.account-row .online-pill').textContent.trim()!=='未检测')
+        throw new Error('online read failure was shown as a known connection state')
+      globalThis.__holdOnline=true
+      const oldPageOnline=loadOnlineConnectionsV3()
+      switchPage('overview')
+      switchPage('accounts')
+      globalThis.__finishOnline({peers:{1:4},connections:{1:8}})
+      await oldPageOnline
+      if(document.querySelector('.account-row .online-pill')?.textContent.trim()==='在线 4')
+        throw new Error('online response from previous page visit was accepted')
       const accountSubtitle = await waitFor('.account-row .account-name small')
       if (parseFloat(getComputedStyle(accountSubtitle).fontSize) < 11) throw new Error('account subtitle too small')
       // Status belongs in the badge, not in an internal implementation note.

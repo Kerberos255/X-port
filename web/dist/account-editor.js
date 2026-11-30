@@ -316,7 +316,7 @@ async function openAccountModalV3(a=null,opener){
     }
    })
    closeModal()
-   void loadOnlineConnectionsV3(false).catch(()=>{})
+   void loadOnlineConnectionsV3()
    const action=full.id?'账号已更新':'账号已创建'
    const delayed=outcome?.xrayReady===false
    toast(delayed?action+'；Xray 尚未确认恢复，请检查核心状态':action,delayed)

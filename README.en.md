@@ -24,7 +24,7 @@
 - **Xray** — service status, logs, core and GeoData updates, config validation and rollback.
 - **System** — panel settings, compressed backups, import/download, transactional restore and verified self-update with a restart watchdog.
 
-The Accounts page switches between monthly and lifetime totals. Limited accounts reset quota usage; unlimited accounts reset the current month’s displayed traffic without clearing lifetime totals or monthly history. Backups include monthly history. Month boundaries use the server time zone. Totals cover current X-port accounts, not the entire server.
+The Accounts page switches between monthly and lifetime totals. Limited accounts reset quota usage; unlimited accounts reset the current month’s displayed traffic without clearing lifetime totals or monthly history. Monthly detail keeps the current month and the previous 11 calendar months in the server time zone. Older detail is folded into lifetime upload and download totals without changing quotas. Backups include retained detail and totals; the first cleanup of existing history saves a separate checkpoint. Backups with archived directional totals require a panel that supports them. Totals cover current X-port accounts, not the entire server.
 
 ## Interface previews
 

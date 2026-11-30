@@ -256,7 +256,7 @@ func (s *Accounts) RestoreSnapshotWithCheckpoint(snapshot store.Snapshot, checkp
 			return err
 		}
 	}
-	if err := s.store.ReplaceSnapshot(snapshot); err != nil {
+	if err := s.store.RestoreSnapshot(snapshot, time.Now()); err != nil {
 		return fmt.Errorf("restore database failed: %w", err)
 	}
 	var applyErr error
