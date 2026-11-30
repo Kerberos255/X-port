@@ -73,8 +73,15 @@ sudo xport
    打开面板后，用管理员账号（默认 `admin`）和安装时设置的密码登录。
 
 2. **新增账号。** 在「账号 → 新增账号」填名称，保留建议端口和自动生成的 UUID。选择协议 **VLESS**、传输 **RAW**、传输安全 **REALITY**、Flow **`xtls-rprx-vision`**。展开「高级 → REALITY」，在「伪装目标模板」里选一个 VPS 能访问的目标，面板会填好 Target 和 Server Names，无需自备域名。`Private Key` 和 `Short IDs` 留空，创建时由面板生成。点「创建并应用」。
+
+   <img src="docs/images/first-account-create.webp" width="560" alt="新增账号弹窗：VLESS、RAW、REALITY 和 Vision；高级区展开后可选伪装目标模板。">
+
 3. **放行账号端口。** 在 VPS 防火墙及云平台安全组（如有）允许上一步的 **TCP 端口**。只放账号端口，不要为了连接而开放面板的 `8080`。
 4. **导入并测试。** 点账号行的「分享」，把「服务器域名 / IP」填成客户端能连到的 **VPS 公网 IP 或域名**，不是 SSH 隧道的 `127.0.0.1`，也不是 REALITY 的 Target。点「刷新」更新链接，再点「复制链接」。导入支持 REALITY 的客户端（如 v2rayN），测试连通性。分享链接和二维码含账号凭据，请勿公开。
+
+   <img src="docs/images/first-account-share.webp" width="560" alt="分享弹窗：服务器域名或 IP、二维码、复制链接和刷新按钮。">
+
+   图中的 `192.0.2.10` 是示例地址，实际配置时请换成你的 VPS 地址。
 
 ## 使用前须知
 
